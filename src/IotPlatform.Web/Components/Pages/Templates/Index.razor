@@ -11,7 +11,7 @@
 <Alerts Message="@Message" Error="@Error" />
 
 <div class="input-group mb-3" style="max-width: 500px">
-    <input class="form-control" placeholder="Yeni şablon adı" @bind="newName" />
+    <input class="form-control" placeholder="Yeni şablon adı" @bind="newName" @bind:event="oninput" />
     <button class="btn btn-primary" @onclick="AddTemplate" disabled="@string.IsNullOrWhiteSpace(newName)">Ekle</button>
 </div>
 

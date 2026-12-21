@@ -15,7 +15,7 @@
     <div class="card my-3"><div class="card-body">
         <h5>Yeni müşteri</h5>
         <div class="row g-2">
-            <div class="col-md-4"><input class="form-control" placeholder="Firma adı" @bind="newName" /></div>
+            <div class="col-md-4"><input class="form-control" placeholder="Firma adı" @bind="newName" @bind:event="oninput" /></div>
             <div class="col-md-4"><input class="form-control" placeholder="E-posta (isteğe bağlı)" @bind="newEmail" /></div>
             <div class="col-md-2"><button class="btn btn-primary" @onclick="AddCustomer" disabled="@string.IsNullOrWhiteSpace(newName)">Ekle</button></div>
         </div>

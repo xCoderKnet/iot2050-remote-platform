@@ -14,7 +14,7 @@
     <div class="card my-3"><div class="card-body">
         <h5>Yeni cihaz (atölyede, stoğa)</h5>
         <div class="row g-2">
-            <div class="col-md-5"><input class="form-control" placeholder="Cihaz adı, ör. GW-2026-001" @bind="newName" /></div>
+            <div class="col-md-5"><input class="form-control" placeholder="Cihaz adı, ör. GW-2026-001" @bind="newName" @bind:event="oninput" /></div>
             <div class="col-md-2"><button class="btn btn-primary" @onclick="Create" disabled="@string.IsNullOrWhiteSpace(newName)">Oluştur</button></div>
         </div>
         @if (created is not null)
