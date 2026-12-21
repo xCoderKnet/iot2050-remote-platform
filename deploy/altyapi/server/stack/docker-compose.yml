@@ -1,0 +1,156 @@
+# Merkez sunucu ek servisleri. NetBird'ün Traefik'i (80/443, Let's Encrypt) bu servisleri yayınlar.
+name: iot-merkez
+
+x-traefik: &traefik-ag
+  - netbird
+  - ic
+
+services:
+  # ---------- Tarayıcıdan uzak erişim (LinkManager Mobile karşılığı) ----------
+  guacd:
+    image: guacamole/guacd:${GUACAMOLE_VERSION}
+    container_name: guacd
+    restart: unless-stopped
+    networks: [ic]
+    volumes:
+      - ./recordings:/var/lib/guacamole/recordings
+
+  guac-db:
+    image: postgres:16-alpine
+    container_name: guac-db
+    restart: unless-stopped
+    networks: [ic]
+    environment:
+      POSTGRES_DB: guacamole_db
+      POSTGRES_USER: guacamole
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - guac-db:/var/lib/postgresql/data
+
+  guacamole:
+    image: guacamole/guacamole:${GUACAMOLE_VERSION}
+    container_name: guacamole
+    restart: unless-stopped
+    depends_on: [guacd, guac-db]
+    networks: *traefik-ag
+    environment:
+      GUACD_HOSTNAME: guacd
+      POSTGRESQL_HOSTNAME: guac-db
+      POSTGRESQL_DATABASE: guacamole_db
+      POSTGRESQL_USERNAME: guacamole
+      POSTGRESQL_PASSWORD: ${POSTGRES_PASSWORD}
+      RECORDING_SEARCH_PATH: /var/lib/guacamole/recordings
+      WEBAPP_CONTEXT: ROOT
+      TOTP_ENABLED: "true"          # iki adımlı doğrulama zorunlu
+      REMOTE_IP_VALVE_ENABLED: "true"
+    volumes:
+      - ./recordings:/var/lib/guacamole/recordings:ro
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=netbird_netbird
+      - traefik.http.routers.guacamole.rule=Host(`erisim.${BASE_DOMAIN}`)
+      - traefik.http.routers.guacamole.entrypoints=websecure
+      - traefik.http.routers.guacamole.tls.certresolver=letsencrypt
+      - traefik.http.services.guacamole.loadbalancer.server.port=8080
+
+  # ---------- Veri toplama (Data Collection Cloud karşılığı) ----------
+  # Host ağında çalışır; 1883 portu 04-guvenlik-duvari.sh ile sadece NetBird tünelinden (wt0) açık.
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: mosquitto
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./mosquitto:/mosquitto/config
+      - mosquitto-data:/mosquitto/data
+
+  influxdb:
+    image: influxdb:2.7
+    container_name: influxdb
+    restart: unless-stopped
+    networks: [ic]
+    ports:
+      - "127.0.0.1:8086:8086"
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: ${INFLUX_USER}
+      DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUX_PASSWORD}
+      DOCKER_INFLUXDB_INIT_ORG: ${INFLUX_ORG}
+      DOCKER_INFLUXDB_INIT_BUCKET: ${INFLUX_BUCKET}
+      DOCKER_INFLUXDB_INIT_RETENTION: ${INFLUX_RETENTION}
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUX_TOKEN}
+    volumes:
+      - influx-data:/var/lib/influxdb2
+
+  telegraf:
+    image: telegraf:1.32
+    container_name: telegraf
+    restart: unless-stopped
+    network_mode: host
+    depends_on: [mosquitto, influxdb]
+    environment:
+      MQTT_TELEGRAF_PASSWORD: ${MQTT_TELEGRAF_PASSWORD}
+      INFLUX_TOKEN: ${INFLUX_TOKEN}
+      INFLUX_ORG: ${INFLUX_ORG}
+      INFLUX_BUCKET: ${INFLUX_BUCKET}
+    volumes:
+      - ./telegraf/telegraf.conf:/etc/telegraf/telegraf.conf:ro
+
+  grafana:
+    image: grafana/grafana-oss:11.4.0
+    container_name: grafana
+    restart: unless-stopped
+    networks: *traefik-ag
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_SERVER_ROOT_URL: https://grafana.${BASE_DOMAIN}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DEFAULT_LOCALE: tr-TR
+      INFLUX_TOKEN: ${INFLUX_TOKEN}
+      INFLUX_ORG: ${INFLUX_ORG}
+      INFLUX_BUCKET: ${INFLUX_BUCKET}
+      TZ: ${TZ}
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=netbird_netbird
+      - traefik.http.routers.grafana.rule=Host(`grafana.${BASE_DOMAIN}`)
+      - traefik.http.routers.grafana.entrypoints=websecure
+      - traefik.http.routers.grafana.tls.certresolver=letsencrypt
+      - traefik.http.services.grafana.loadbalancer.server.port=3000
+
+  # ---------- Dosya merkezi (Secure File Transfer karşılığı) ----------
+  filebrowser:
+    image: filebrowser/filebrowser:latest
+    container_name: filebrowser
+    restart: unless-stopped
+    networks: *traefik-ag
+    volumes:
+      - filebrowser-srv:/srv
+      - filebrowser-db:/database
+      - filebrowser-config:/config
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=netbird_netbird
+      - traefik.http.routers.filebrowser.rule=Host(`dosya.${BASE_DOMAIN}`)
+      - traefik.http.routers.filebrowser.entrypoints=websecure
+      - traefik.http.routers.filebrowser.tls.certresolver=letsencrypt
+      - traefik.http.services.filebrowser.loadbalancer.server.port=80
+
+networks:
+  netbird:
+    name: netbird_netbird
+    external: true
+  ic: {}
+
+volumes:
+  guac-db: {}
+  mosquitto-data: {}
+  influx-data: {}
+  grafana-data: {}
+  filebrowser-srv: {}
+  filebrowser-db: {}
+  filebrowser-config: {}

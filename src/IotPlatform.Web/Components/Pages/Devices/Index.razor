@@ -1,0 +1,70 @@
+@page "/cihazlar"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inherits UserPage
+@inject AccessScope Scope
+@inject DeviceService Devices
+
+<PageTitle>Cihazlar</PageTitle>
+<h1>Cihazlar</h1>
+<Alerts Message="@Message" Error="@Error" />
+
+@if (canManage)
+{
+    <div class="card my-3"><div class="card-body">
+        <h5>Yeni cihaz (atölyede, stoğa)</h5>
+        <div class="row g-2">
+            <div class="col-md-5"><input class="form-control" placeholder="Cihaz adı, ör. GW-2026-001" @bind="newName" /></div>
+            <div class="col-md-2"><button class="btn btn-primary" @onclick="Create" disabled="@string.IsNullOrWhiteSpace(newName)">Oluştur</button></div>
+        </div>
+        @if (created is not null)
+        {
+            <div class="alert alert-warning mt-3 mb-0">
+                <b>Kayıt anahtarı (sadece bir kez gösterilir):</b>
+                <pre class="mb-1 mt-2 user-select-all">@created.EnrollmentToken</pre>
+                Bunu IOT2050'de <code>/etc/iot-agent/appsettings.json</code> içine <code>Agent:EnrollmentToken</code> olarak yazın.
+                Geçerlilik: @created.ExpiresAt.ToLocalTime().ToString("d")
+            </div>
+        }
+    </div></div>
+}
+
+<table class="table table-hover align-middle">
+    <thead><tr><th>Durum</th><th>Cihaz</th><th>Müşteri / Saha</th><th>Makine</th><th>Onay anahtarı</th><th>Son görülme</th><th>Agent</th></tr></thead>
+    <tbody>
+    @foreach (var d in devices)
+    {
+        <tr>
+            <td><OnlineBadge Device="d" /></td>
+            <td><a href="cihazlar/@d.Id">@d.Name</a><div class="small text-secondary">@d.SerialNumber</div></td>
+            <td>@(d.Site is null ? "Stokta" : $"{d.Site.Customer.Name} / {d.Site.Name}")</td>
+            <td>@d.Machines.Count</td>
+            <td>@(d.ApprovalSwitchOn ? "Açık" : "Kapalı")</td>
+            <td>@d.LastSeenAt?.ToLocalTime().ToString("g")</td>
+            <td>@d.AgentVersion</td>
+        </tr>
+    }
+    </tbody>
+</table>
+
+@code {
+    private List<Device> devices = [];
+    private string newName = "";
+    private CreatedDevice? created;
+    private bool canManage;
+
+    protected override async Task LoadAsync()
+    {
+        canManage = User.IsInRole(Roles.SuperAdmin) || User.IsInRole(Roles.Technician);
+        devices = await (await Scope.DevicesAsync(User))
+            .Include(d => d.Site).ThenInclude(s => s!.Customer).Include(d => d.Machines)
+            .AsNoTracking().OrderBy(d => d.Name).ToListAsync();
+    }
+
+    private Task Create() => RunAsync(async () =>
+    {
+        created = await Devices.CreateAsync(User, newName);
+        newName = "";
+        await LoadAsync();
+    }, "Cihaz oluşturuldu.");
+}

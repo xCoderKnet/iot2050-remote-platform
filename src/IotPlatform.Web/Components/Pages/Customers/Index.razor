@@ -1,0 +1,82 @@
+@page "/musteriler"
+@attribute [Authorize(Policy = Policies.RemoteAccess)]
+@rendermode InteractiveServer
+@inherits UserPage
+@inject AccessScope Scope
+@inject ApplicationDbContext Db
+@inject AuditService Audit
+
+<PageTitle>Müşteriler</PageTitle>
+<h1>Müşteriler ve sahalar</h1>
+<Alerts Message="@Message" Error="@Error" />
+
+@if (isAdmin)
+{
+    <div class="card my-3"><div class="card-body">
+        <h5>Yeni müşteri</h5>
+        <div class="row g-2">
+            <div class="col-md-4"><input class="form-control" placeholder="Firma adı" @bind="newName" /></div>
+            <div class="col-md-4"><input class="form-control" placeholder="E-posta (isteğe bağlı)" @bind="newEmail" /></div>
+            <div class="col-md-2"><button class="btn btn-primary" @onclick="AddCustomer" disabled="@string.IsNullOrWhiteSpace(newName)">Ekle</button></div>
+        </div>
+    </div></div>
+}
+
+@foreach (var c in customers)
+{
+    <div class="card my-2"><div class="card-body">
+        <h5 class="card-title">@c.Name <small class="text-secondary">@c.ContactEmail</small></h5>
+        <div class="mb-2">
+            @foreach (var s in c.Sites.OrderBy(s => s.Name))
+            {
+                <span class="badge bg-light text-dark border me-1">@s.Name (@s.Devices.Count cihaz)</span>
+            }
+            @if (c.Sites.Count == 0) { <span class="text-secondary">Henüz saha yok.</span> }
+        </div>
+        @if (isAdmin || isCustomerAdmin)
+        {
+            <div class="input-group input-group-sm" style="max-width: 420px">
+                <input class="form-control" placeholder="Yeni saha / fabrika adı" @bind="siteNames[c.Id]" />
+                <button class="btn btn-outline-primary" @onclick="() => AddSite(c)">Saha ekle</button>
+            </div>
+        }
+    </div></div>
+}
+
+@code {
+    private List<Customer> customers = [];
+    private Dictionary<Guid, string> siteNames = [];
+    private string newName = "", newEmail = "";
+    private bool isAdmin, isCustomerAdmin;
+
+    protected override async Task LoadAsync()
+    {
+        isAdmin = User.IsInRole(Roles.SuperAdmin);
+        isCustomerAdmin = User.IsInRole(Roles.CustomerAdmin);
+        customers = await (await Scope.CustomersAsync(User)).Include(c => c.Sites).ThenInclude(s => s.Devices)
+            .OrderBy(c => c.Name).ToListAsync();
+        foreach (var c in customers) siteNames.TryAdd(c.Id, "");
+    }
+
+    private Task AddCustomer() => RunAsync(async () =>
+    {
+        var c = new Customer { Name = newName.Trim(), ContactEmail = string.IsNullOrWhiteSpace(newEmail) ? null : newEmail.Trim() };
+        Db.Customers.Add(c);
+        await Db.SaveChangesAsync();
+        await Audit.WriteAsync(User, "Müşteri eklendi", nameof(Customer), c.Id.ToString(), c.Name, c.Id);
+        newName = newEmail = "";
+        await LoadAsync();
+    }, "Müşteri eklendi.");
+
+    private Task AddSite(Customer c) => RunAsync(async () =>
+    {
+        var name = siteNames[c.Id].Trim();
+        if (name.Length == 0) throw new InvalidOperationException("Saha adı boş.");
+        var site = new Site { CustomerId = c.Id, Name = name };
+        Db.Sites.Add(site);
+        await Db.SaveChangesAsync();
+        await Audit.WriteAsync(User, "Saha eklendi", nameof(Site), site.Id.ToString(), $"{c.Name} / {name}", c.Id);
+        siteNames[c.Id] = "";
+        await LoadAsync();
+    }, "Saha eklendi.");
+}

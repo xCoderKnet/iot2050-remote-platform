@@ -1,0 +1,54 @@
+@page "/"
+@attribute [Authorize]
+@inherits UserPage
+@inject AccessScope Scope
+@inject ApplicationDbContext Db
+
+<PageTitle>Genel bakış</PageTitle>
+<h1>Genel bakış</h1>
+
+<div class="row g-3 my-2">
+    <div class="col-md-3"><div class="card"><div class="card-body"><div class="text-secondary">Cihazlar</div><div class="fs-2">@total</div></div></div></div>
+    <div class="col-md-3"><div class="card"><div class="card-body"><div class="text-secondary">Çevrimiçi</div><div class="fs-2 text-success">@online</div></div></div></div>
+    <div class="col-md-3"><div class="card"><div class="card-body"><div class="text-secondary">Çevrimdışı</div><div class="fs-2 text-danger">@(total - online)</div></div></div></div>
+    <div class="col-md-3"><div class="card"><div class="card-body"><div class="text-secondary">Açık uzak oturum</div><div class="fs-2">@sessions.Count</div></div></div></div>
+</div>
+
+<h4 class="mt-4">Açık uzak erişim oturumları</h4>
+@if (sessions.Count == 0)
+{
+    <p class="text-secondary">Şu an açık oturum yok.</p>
+}
+else
+{
+    <table class="table table-sm">
+        <thead><tr><th>Kullanıcı</th><th>Makine</th><th>Başlangıç</th><th>Bitiş</th></tr></thead>
+        <tbody>
+        @foreach (var s in sessions)
+        {
+            <tr>
+                <td>@s.UserName</td>
+                <td><a href="cihazlar/@s.Machine.DeviceId">@s.Machine.Name</a></td>
+                <td>@s.StartedAt.ToLocalTime().ToString("g")</td>
+                <td>@s.ExpiresAt.ToLocalTime().ToString("t")</td>
+            </tr>
+        }
+        </tbody>
+    </table>
+}
+
+@code {
+    private int total, online;
+    private List<RemoteSession> sessions = [];
+
+    protected override async Task LoadAsync()
+    {
+        var devices = await (await Scope.DevicesAsync(User)).Where(d => d.Status != DeviceStatus.Retired).AsNoTracking().ToListAsync();
+        total = devices.Count;
+        online = devices.Count(d => d.IsOnline(DateTimeOffset.UtcNow));
+        var ids = devices.Select(d => d.Id).ToList();
+        sessions = await Db.RemoteSessions.Include(s => s.Machine).AsNoTracking()
+            .Where(s => s.Status == RemoteSessionStatus.Active && ids.Contains(s.Machine.DeviceId))
+            .OrderByDescending(s => s.StartedAt).ToListAsync();
+    }
+}

@@ -1,0 +1,36 @@
+@page "/denetim"
+@attribute [Authorize(Policy = Policies.ViewAudit)]
+@inherits UserPage
+@inject AccessScope Scope
+@inject ApplicationDbContext Db
+@using System.Security.Claims
+
+<PageTitle>Denetim kaydı</PageTitle>
+<h1>Denetim kaydı</h1>
+<p class="text-secondary">Son 500 kayıt: kim, ne zaman, ne yaptı.</p>
+
+<table class="table table-sm">
+    <thead><tr><th>Zaman</th><th>Kullanıcı</th><th>İşlem</th><th>Ayrıntı</th></tr></thead>
+    <tbody>
+    @foreach (var a in logs)
+    {
+        <tr><td class="text-nowrap">@a.At.ToLocalTime().ToString("g")</td><td>@a.UserName</td><td>@a.Action</td><td class="small">@a.Details</td></tr>
+    }
+    </tbody>
+</table>
+
+@code {
+    private List<AuditLog> logs = [];
+
+    protected override async Task LoadAsync()
+    {
+        var q = Db.AuditLogs.AsNoTracking();
+        var ids = await Scope.VisibleCustomerIdsAsync(User);
+        if (ids is not null)
+        {
+            var me = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            q = q.Where(a => (a.CustomerId != null && ids.Contains(a.CustomerId.Value)) || a.UserId == me);
+        }
+        logs = await q.OrderByDescending(a => a.At).Take(500).ToListAsync();
+    }
+}

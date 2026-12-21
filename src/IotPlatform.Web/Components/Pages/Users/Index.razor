@@ -1,0 +1,140 @@
+@page "/kullanicilar"
+@attribute [Authorize(Policy = Policies.ManageUsers)]
+@rendermode InteractiveServer
+@inherits UserPage
+@inject ApplicationDbContext Db
+@inject UserManager<ApplicationUser> Users
+@inject AuditService Audit
+@using Microsoft.AspNetCore.Identity
+@using System.Security.Claims
+
+<PageTitle>Kullanıcılar</PageTitle>
+<h1>Kullanıcılar</h1>
+<Alerts Message="@Message" Error="@Error" />
+
+<div class="card my-3"><div class="card-body">
+    <h5>Yeni kullanıcı</h5>
+    <div class="row g-2">
+        <div class="col-md-3"><input class="form-control" placeholder="Ad soyad" @bind="fullName" /></div>
+        <div class="col-md-3"><input class="form-control" placeholder="E-posta" @bind="email" /></div>
+        <div class="col-md-2"><input class="form-control" type="password" placeholder="Geçici parola" @bind="password" /></div>
+        <div class="col-md-2">
+            <select class="form-select" @bind="role">
+                @foreach (var r in allowedRoles) { <option value="@r">@Roles.DisplayName(r)</option> }
+            </select>
+        </div>
+        <div class="col-md-2">
+            @if (isAdmin && role is Roles.CustomerAdmin or Roles.CustomerOperator)
+            {
+                <select class="form-select" @bind="customerId">
+                    <option value="">Müşteri seçin</option>
+                    @foreach (var c in customers) { <option value="@c.Id">@c.Name</option> }
+                </select>
+            }
+        </div>
+    </div>
+    <button class="btn btn-primary mt-2" @onclick="Create">Oluştur</button>
+</div></div>
+
+<table class="table align-middle">
+    <thead><tr><th>Ad</th><th>E-posta</th><th>Rol</th><th>Müşteri / atamalar</th><th>NetBird grubu</th></tr></thead>
+    <tbody>
+    @foreach (var u in users)
+    {
+        <tr>
+            <td>@u.User.FullName</td>
+            <td>@u.User.Email</td>
+            <td>@string.Join(", ", u.Roles.Select(Roles.DisplayName))</td>
+            <td>
+                @if (u.Roles.Contains(Roles.Technician) && isAdmin)
+                {
+                    @foreach (var c in customers)
+                    {
+                        var assigned = u.Assigned.Contains(c.Id);
+                        <span class="badge me-1 @(assigned ? "bg-primary" : "bg-light text-dark border")" style="cursor:pointer"
+                              @onclick="() => ToggleAssignment(u.User, c.Id, assigned)">@c.Name</span>
+                    }
+                }
+                else
+                {
+                    @u.User.Customer?.Name
+                }
+            </td>
+            <td>
+                @if (isAdmin && (u.Roles.Contains(Roles.Technician) || u.Roles.Contains(Roles.SuperAdmin) || u.Roles.Contains(Roles.CustomerAdmin)))
+                {
+                    <div class="input-group input-group-sm">
+                        <input class="form-control" value="@u.User.NetBirdGroupId" @onchange="e => netBirdGroups[u.User.Id] = e.Value?.ToString()" />
+                        <button class="btn btn-outline-secondary" @onclick="() => SaveNetBirdGroup(u.User)">Kaydet</button>
+                    </div>
+                }
+            </td>
+        </tr>
+    }
+    </tbody>
+</table>
+
+@code {
+    private sealed record Row(ApplicationUser User, IList<string> Roles, HashSet<Guid> Assigned);
+
+    private List<Row> users = [];
+    private List<Customer> customers = [];
+    private string[] allowedRoles = [];
+    private readonly Dictionary<string, string?> netBirdGroups = [];
+    private string fullName = "", email = "", password = "", role = Roles.CustomerOperator;
+    private Guid? customerId;
+    private Guid? myCustomerId;
+    private bool isAdmin;
+
+    protected override async Task LoadAsync()
+    {
+        isAdmin = User.IsInRole(Roles.SuperAdmin);
+        allowedRoles = isAdmin ? Roles.All : [Roles.CustomerAdmin, Roles.CustomerOperator];
+        var me = await Users.GetUserAsync(User);
+        myCustomerId = me?.CustomerId;
+        customers = await Db.Customers.OrderBy(c => c.Name).ToListAsync();
+
+        var q = Db.Users.Include(u => u.Customer).AsQueryable();
+        if (!isAdmin) q = q.Where(u => u.CustomerId == myCustomerId && myCustomerId != null);
+        var list = await q.OrderBy(u => u.Email).ToListAsync();
+        var assignments = await Db.TechnicianAssignments.ToListAsync();
+        users = [];
+        foreach (var u in list)
+            users.Add(new Row(u, await Users.GetRolesAsync(u),
+                [.. assignments.Where(a => a.UserId == u.Id).Select(a => a.CustomerId)]));
+    }
+
+    private Task Create() => RunAsync(async () =>
+    {
+        if (!allowedRoles.Contains(role)) throw new InvalidOperationException("Bu rolü veremezsiniz.");
+        var targetCustomer = isAdmin ? customerId : myCustomerId;
+        if (role is Roles.CustomerAdmin or Roles.CustomerOperator && targetCustomer is null)
+            throw new InvalidOperationException("Müşteri kullanıcısı için müşteri seçin.");
+        var user = new ApplicationUser
+        {
+            UserName = email.Trim(), Email = email.Trim(), EmailConfirmed = true, FullName = fullName.Trim(),
+            CustomerId = role is Roles.CustomerAdmin or Roles.CustomerOperator ? targetCustomer : null
+        };
+        var result = await Users.CreateAsync(user, password);
+        if (!result.Succeeded) throw new InvalidOperationException(string.Join(" ", result.Errors.Select(e => e.Description)));
+        await Users.AddToRoleAsync(user, role);
+        await Audit.WriteAsync(User, "Kullanıcı oluşturuldu", "User", user.Id, $"{user.Email} ({Roles.DisplayName(role)})", user.CustomerId);
+        fullName = email = password = "";
+        await LoadAsync();
+    }, "Kullanıcı oluşturuldu. Kullanıcı ilk girişte parolasını ve iki adımlı doğrulamayı ayarlamalı.");
+
+    private Task ToggleAssignment(ApplicationUser u, Guid cid, bool assigned) => RunAsync(async () =>
+    {
+        if (assigned) Db.TechnicianAssignments.Remove(await Db.TechnicianAssignments.FirstAsync(a => a.UserId == u.Id && a.CustomerId == cid));
+        else Db.TechnicianAssignments.Add(new TechnicianAssignment { UserId = u.Id, CustomerId = cid });
+        await Db.SaveChangesAsync();
+        await Audit.WriteAsync(User, assigned ? "Teknisyen ataması kaldırıldı" : "Teknisyen atandı", "User", u.Id, u.Email, cid);
+        await LoadAsync();
+    });
+
+    private Task SaveNetBirdGroup(ApplicationUser u) => RunAsync(async () =>
+    {
+        if (netBirdGroups.TryGetValue(u.Id, out var g)) u.NetBirdGroupId = string.IsNullOrWhiteSpace(g) ? null : g.Trim();
+        await Db.SaveChangesAsync();
+    }, "Kaydedildi.");
+}

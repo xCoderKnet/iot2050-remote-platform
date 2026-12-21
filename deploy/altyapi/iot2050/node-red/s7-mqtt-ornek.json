@@ -1,0 +1,123 @@
+[
+ {
+  "id": "t1",
+  "type": "tab",
+  "label": "S7 -> MQTT",
+  "disabled": false,
+  "info": "PLC verisini okur, yerel MQTT'ye yazar. Mosquitto köprüsü merkeze iletir ve internet kesilirse tamponlar."
+ },
+ {
+  "id": "plc1",
+  "type": "s7 endpoint",
+  "transport": "iso-on-tcp",
+  "address": "192.168.0.1",
+  "port": "102",
+  "rack": "0",
+  "slot": "1",
+  "localtsaphi": "01",
+  "localtsaplo": "00",
+  "remotetsaphi": "01",
+  "remotetsaplo": "00",
+  "connmode": "rack-slot",
+  "adapter": "",
+  "busaddr": "2",
+  "cycletime": "1000",
+  "timeout": "2000",
+  "name": "PLC1",
+  "vartable": [
+   {
+    "addr": "DB1,REAL0",
+    "name": "sicaklik"
+   },
+   {
+    "addr": "DB1,REAL4",
+    "name": "basinc"
+   },
+   {
+    "addr": "DB1,X8.0",
+    "name": "calisiyor"
+   },
+   {
+    "addr": "DB1,DINT10",
+    "name": "uretim_adedi"
+   }
+  ]
+ },
+ {
+  "id": "s7in",
+  "z": "t1",
+  "type": "s7 in",
+  "endpoint": "plc1",
+  "mode": "all",
+  "variable": "",
+  "diff": true,
+  "name": "PLC1 tüm değişkenler",
+  "x": 170,
+  "y": 100,
+  "wires": [
+   [
+    "fn"
+   ]
+  ]
+ },
+ {
+  "id": "fn",
+  "z": "t1",
+  "type": "function",
+  "name": "zaman damgası ekle",
+  "func": "const SAHA = 'saha01'; // iot2050.conf içindeki SAHA_KODU ile aynı olmalı\nmsg.payload = Object.assign({ ts: Date.now() }, msg.payload);\nmsg.topic = 'iot/' + SAHA + '/plc1';\nreturn msg;",
+  "outputs": 1,
+  "timeout": 0,
+  "noerr": 0,
+  "initialize": "",
+  "finalize": "",
+  "libs": [],
+  "x": 400,
+  "y": 100,
+  "wires": [
+   [
+    "mq"
+   ]
+  ]
+ },
+ {
+  "id": "mq",
+  "z": "t1",
+  "type": "mqtt out",
+  "name": "yerel broker",
+  "topic": "",
+  "qos": "1",
+  "retain": "false",
+  "respTopic": "",
+  "contentType": "",
+  "userProps": "",
+  "correl": "",
+  "expiry": "",
+  "broker": "broker1",
+  "x": 620,
+  "y": 100,
+  "wires": []
+ },
+ {
+  "id": "broker1",
+  "type": "mqtt-broker",
+  "name": "yerel mosquitto",
+  "broker": "127.0.0.1",
+  "port": "1883",
+  "clientid": "nodered-iot2050",
+  "autoConnect": true,
+  "usetls": false,
+  "protocolVersion": "4",
+  "keepalive": "60",
+  "cleansession": true,
+  "autoUnsubscribe": true,
+  "birthTopic": "",
+  "birthQos": "0",
+  "birthPayload": "",
+  "closeTopic": "",
+  "closePayload": "",
+  "willTopic": "",
+  "willQos": "0",
+  "willPayload": ""
+ }
+]

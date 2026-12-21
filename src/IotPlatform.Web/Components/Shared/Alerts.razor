@@ -1,0 +1,13 @@
+@if (!string.IsNullOrEmpty(Message))
+{
+    <div class="alert alert-success py-2">@Message</div>
+}
+@if (!string.IsNullOrEmpty(Error))
+{
+    <div class="alert alert-danger py-2">@Error</div>
+}
+
+@code {
+    [Parameter] public string? Message { get; set; }
+    [Parameter] public string? Error { get; set; }
+}

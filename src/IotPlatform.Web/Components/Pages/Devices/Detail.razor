@@ -1,0 +1,247 @@
+@page "/cihazlar/{Id:guid}"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inherits UserPage
+@implements IDisposable
+@inject AccessScope Scope
+@inject ApplicationDbContext Db
+@inject DeviceService Devices
+@inject RemoteAccessService Remote
+@inject TelemetryNotifier Notifier
+
+<PageTitle>@device?.Name</PageTitle>
+
+@if (device is null)
+{
+    <p>Cihaz bulunamadı veya yetkiniz yok.</p>
+    return;
+}
+
+<h1>@device.Name <OnlineBadge Device="device" /></h1>
+<Alerts Message="@Message" Error="@Error" />
+
+<div class="row g-3">
+    <div class="col-lg-5">
+        <div class="card"><div class="card-body">
+            <h5>Cihaz bilgisi</h5>
+            <dl class="row mb-0 small">
+                <dt class="col-5">Seri no</dt><dd class="col-7">@device.SerialNumber</dd>
+                <dt class="col-5">Müşteri / saha</dt><dd class="col-7">@(device.Site is null ? "Stokta" : $"{device.Site.Customer.Name} / {device.Site.Name}")</dd>
+                <dt class="col-5">Tünel</dt><dd class="col-7">@(device.TunnelUp ? "Bağlı" : "Kapalı")</dd>
+                <dt class="col-5">Onay anahtarı</dt><dd class="col-7">@(device.ApprovalSwitchOn ? "Açık" : "Kapalı")</dd>
+                <dt class="col-5">CPU sıcaklığı</dt><dd class="col-7">@device.CpuTemperatureC?.ToString("0.0") °C</dd>
+                <dt class="col-5">Disk</dt><dd class="col-7">@device.DiskUsedPercent?.ToString("0") %</dd>
+                <dt class="col-5">Tampondaki mesaj</dt><dd class="col-7">@device.BufferedMessages</dd>
+                <dt class="col-5">Agent</dt><dd class="col-7">@device.AgentVersion</dd>
+                <dt class="col-5">Kayıt</dt><dd class="col-7">@device.EnrolledAt?.ToLocalTime().ToString("g")</dd>
+            </dl>
+        </div></div>
+
+        @if (canManage)
+        {
+            <div class="card mt-3"><div class="card-body">
+                <h5>Yönetim</h5>
+                <label class="form-label small">Müşteri / saha ataması</label>
+                <div class="input-group input-group-sm mb-3">
+                    <select class="form-select" @bind="selectedSite">
+                        <option value="">(Stokta)</option>
+                        @foreach (var s in sites)
+                        {
+                            <option value="@s.Id">@s.Customer.Name / @s.Name</option>
+                        }
+                    </select>
+                    <button class="btn btn-outline-primary" @onclick="Assign">Kaydet</button>
+                </div>
+                @if (isAdmin)
+                {
+                    <label class="form-label small">NetBird makine ağı kaynağı (resource id)</label>
+                    <div class="input-group input-group-sm mb-3">
+                        <input class="form-control" @bind="resourceId" />
+                        <button class="btn btn-outline-primary" @onclick="SaveResource">Kaydet</button>
+                    </div>
+                }
+                <button class="btn btn-sm btn-outline-warning me-2" @onclick="ResetEnrollment">Kayıt anahtarını yenile</button>
+                @if (device.Status != DeviceStatus.Retired)
+                {
+                    <button class="btn btn-sm btn-outline-danger" @onclick="Retire">Hizmet dışı bırak</button>
+                }
+                @if (newToken is not null)
+                {
+                    <div class="alert alert-warning mt-3 mb-0 small">Yeni kayıt anahtarı: <pre class="user-select-all mb-0">@newToken</pre></div>
+                }
+            </div></div>
+        }
+    </div>
+
+    <div class="col-lg-7">
+        @foreach (var m in device.Machines.OrderBy(m => m.Name))
+        {
+            var session = activeSessions.FirstOrDefault(s => s.MachineId == m.Id);
+            <div class="card mb-3"><div class="card-body">
+                <div class="d-flex justify-content-between align-items-start">
+                    <div>
+                        <h5 class="mb-0">@m.Name</h5>
+                        <div class="small text-secondary">@m.Protocol @m.CpuType · @m.Address · rack @m.Rack / slot @m.Slot · şablon: @(m.Template?.Name ?? "-")</div>
+                        <div class="small">PLC bağlantısı: @(m.Connected ? "✓" : "✗") @m.LastError</div>
+                    </div>
+                    <div class="text-end">
+                        @if (canRemote)
+                        {
+                            @if (session is null)
+                            {
+                                <button class="btn btn-success btn-sm" @onclick="() => Connect(m)">Bağlan</button>
+                            }
+                            else
+                            {
+                                <div class="small">Oturum açık: @session.UserName, @session.ExpiresAt.ToLocalTime().ToString("t")'e kadar</div>
+                                <button class="btn btn-outline-danger btn-sm mt-1" @onclick="() => Disconnect(session)">Bağlantıyı kes</button>
+                            }
+                        }
+                    </div>
+                </div>
+                @{ var values = latest.Where(v => v.MachineId == m.Id).OrderBy(v => v.TagName).ToList(); }
+                @if (values.Count > 0)
+                {
+                    <table class="table table-sm mt-2 mb-0">
+                        <tbody>
+                        @foreach (var v in values)
+                        {
+                            <tr><td>@v.TagName</td><td class="text-end fw-bold">@v.ValueJson @Unit(m, v.TagName)</td><td class="text-end small text-secondary">@v.Timestamp.ToLocalTime().ToString("T")</td></tr>
+                        }
+                        </tbody>
+                    </table>
+                }
+            </div></div>
+        }
+        @if (device.Machines.Count == 0)
+        {
+            <p class="text-secondary">Bu cihaza bağlı makine yok.</p>
+        }
+
+        @if (canManage)
+        {
+            <div class="card"><div class="card-body">
+                <h5>Makine ekle</h5>
+                <div class="row g-2">
+                    <div class="col-md-6"><input class="form-control form-control-sm" placeholder="Makine adı" @bind="nm.Name" /></div>
+                    <div class="col-md-6"><input class="form-control form-control-sm" placeholder="Makine seri no" @bind="nm.SerialNumber" /></div>
+                    <div class="col-md-6">
+                        <select class="form-select form-select-sm" @bind="nmTemplate">
+                            <option value="">(Şablon yok)</option>
+                            @foreach (var t in templates) { <option value="@t.Id">@t.Name</option> }
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <select class="form-select form-select-sm" @bind="nm.CpuType">
+                            @foreach (var c in Enum.GetValues<PlcCpuType>()) { <option value="@c">@c</option> }
+                        </select>
+                    </div>
+                    <div class="col-md-4"><input class="form-control form-control-sm" placeholder="PLC IP" @bind="nm.Address" /></div>
+                    <div class="col-md-2"><input type="number" class="form-control form-control-sm" title="Rack" @bind="nm.Rack" /></div>
+                    <div class="col-md-2"><input type="number" class="form-control form-control-sm" title="Slot" @bind="nm.Slot" /></div>
+                    <div class="col-md-4"><input class="form-control form-control-sm" title="Uzak erişim portları" @bind="nm.RemoteAccessPorts" /></div>
+                </div>
+                <button class="btn btn-primary btn-sm mt-2" @onclick="AddMachine" disabled="@string.IsNullOrWhiteSpace(nm.Name)">Ekle</button>
+            </div></div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private Device? device;
+    private List<Site> sites = [];
+    private List<MachineTemplate> templates = [];
+    private List<TagLatestValue> latest = [];
+    private List<RemoteSession> activeSessions = [];
+    private Guid? selectedSite;
+    private string? resourceId, newToken;
+    private Machine nm = new();
+    private Guid? nmTemplate;
+    private bool canManage, canRemote, isAdmin;
+
+    protected override async Task LoadAsync()
+    {
+        isAdmin = User.IsInRole(Roles.SuperAdmin);
+        canManage = isAdmin || User.IsInRole(Roles.Technician);
+        canRemote = RemoteAccessService.CanUseRemoteAccess(User);
+        if (!await Scope.CanSeeDeviceAsync(User, Id)) { device = null; return; }
+
+        Db.ChangeTracker.Clear();
+        device = await Db.Devices.Include(d => d.Site).ThenInclude(s => s!.Customer)
+            .Include(d => d.Machines).ThenInclude(m => m.Template).ThenInclude(t => t!.Tags)
+            .FirstOrDefaultAsync(d => d.Id == Id);
+        if (device is null) return;
+        selectedSite = device.SiteId;
+        resourceId = device.NetBirdResourceId;
+        var machineIds = device.Machines.Select(m => m.Id).ToList();
+        latest = await Db.TagLatestValues.AsNoTracking().Where(v => machineIds.Contains(v.MachineId)).ToListAsync();
+        activeSessions = await Db.RemoteSessions.AsNoTracking()
+            .Where(s => s.Status == RemoteSessionStatus.Active && machineIds.Contains(s.MachineId)).ToListAsync();
+        if (canManage)
+        {
+            sites = await (await Scope.CustomersAsync(User)).SelectMany(c => c.Sites).Include(s => s.Customer)
+                .OrderBy(s => s.Customer.Name).ThenBy(s => s.Name).ToListAsync();
+            templates = await Db.MachineTemplates.OrderBy(t => t.Name).ToListAsync();
+        }
+    }
+
+    protected override void OnInitialized() => Notifier.MachineUpdated += OnTelemetry;
+    public void Dispose() => Notifier.MachineUpdated -= OnTelemetry;
+
+    private void OnTelemetry(Guid machineId)
+    {
+        if (device?.Machines.Any(m => m.Id == machineId) != true) return;
+        _ = InvokeAsync(async () =>
+        {
+            var ids = device.Machines.Select(m => m.Id).ToList();
+            latest = await Db.TagLatestValues.AsNoTracking().Where(v => ids.Contains(v.MachineId)).ToListAsync();
+            StateHasChanged();
+        });
+    }
+
+    private static string? Unit(Machine m, string tag) => m.Template?.Tags.FirstOrDefault(t => t.Name == tag)?.Unit;
+
+    private Task Assign() => RunAsync(async () => { await Devices.AssignAsync(User, Id, selectedSite); await LoadAsync(); }, "Atama kaydedildi.");
+
+    private Task SaveResource() => RunAsync(async () =>
+    {
+        device!.NetBirdResourceId = string.IsNullOrWhiteSpace(resourceId) ? null : resourceId.Trim();
+        await Db.SaveChangesAsync();
+    }, "Kaydedildi.");
+
+    private Task ResetEnrollment() => RunAsync(async () =>
+    {
+        newToken = (await Devices.ResetEnrollmentAsync(User, Id)).EnrollmentToken;
+        await LoadAsync();
+    }, "Kayıt anahtarı yenilendi. Cihaz yeniden kaydolmalı.");
+
+    private Task Retire() => RunAsync(async () => { await Devices.RetireAsync(User, Id); await LoadAsync(); }, "Cihaz hizmet dışı bırakıldı.");
+
+    private Task AddMachine() => RunAsync(async () =>
+    {
+        nm.DeviceId = Id;
+        nm.TemplateId = nmTemplate;
+        if (nmTemplate is { } tid && templates.FirstOrDefault(t => t.Id == tid) is { } t)
+        {
+            nm.Protocol = t.Protocol;
+            nm.PollIntervalMs = t.PollIntervalMs;
+        }
+        Db.Machines.Add(nm);
+        await Db.SaveChangesAsync();
+        await Devices.BumpConfigAsync(Id);
+        nm = new();
+        nmTemplate = null;
+        await LoadAsync();
+    }, "Makine eklendi. Cihaz yeni ayarı otomatik çekecek.");
+
+    private Task Connect(Machine m) => RunAsync(async () =>
+    {
+        var s = await Remote.OpenAsync(User, m.Id);
+        await LoadAsync();
+        Message = $"Bağlantı açıldı. {m.Address} adresine {m.RemoteAccessPorts} portlarından {s.ExpiresAt.ToLocalTime():t}'e kadar erişebilirsiniz." + (s.Note is null ? "" : $" ({s.Note})");
+    });
+
+    private Task Disconnect(RemoteSession s) => RunAsync(async () => { await Remote.CloseAsync(User, s.Id); await LoadAsync(); }, "Bağlantı kapatıldı.");
+}

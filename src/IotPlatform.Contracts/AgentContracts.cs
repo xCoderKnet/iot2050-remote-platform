@@ -1,0 +1,68 @@
+namespace IotPlatform.Contracts;
+
+/// <summary>Agent ile platform arasındaki HTTP sözleşmeleri.</summary>
+public static class AgentApi
+{
+    public const string EnrollPath = "/api/agent/enroll";
+    public const string HeartbeatPath = "/api/agent/heartbeat";
+    public const string ConfigPath = "/api/agent/config";
+    public const string DeviceIdHeader = "X-Device-Id";
+    public const string ApiKeyHeader = "X-Device-Key";
+
+    /// <summary>MQTT konu yapısı: iot/{cihazId}/{makineId}</summary>
+    public static string TelemetryTopic(Guid deviceId, Guid machineId) => $"iot/{deviceId:N}/{machineId:N}";
+    public const string TelemetryTopicFilter = "iot/+/+";
+}
+
+/// <summary>Atölyede cihazın ilk kaydı. Token panelde cihaz oluşturulurken üretilir.</summary>
+public sealed record EnrollRequest(string EnrollmentToken, string SerialNumber, string Hostname, string AgentVersion);
+
+public sealed record EnrollResponse(
+    Guid DeviceId,
+    string ApiKey,
+    MqttSettings Mqtt,
+    NetBirdEnrollment? NetBird);
+
+public sealed record MqttSettings(string Host, int Port, bool UseTls, string Username, string Password);
+
+public sealed record NetBirdEnrollment(string ManagementUrl, string SetupKey, string Hostname);
+
+public sealed record HeartbeatRequest(
+    string AgentVersion,
+    bool TunnelUp,
+    bool ApprovalSwitchOn,
+    double? CpuTemperatureC,
+    double? DiskUsedPercent,
+    long UptimeSeconds,
+    int BufferedMessages,
+    IReadOnlyList<MachineConnectionStatus> Machines);
+
+public sealed record MachineConnectionStatus(Guid MachineId, bool Connected, string? LastError);
+
+public sealed record HeartbeatResponse(int ConfigVersion);
+
+/// <summary>Cihazın çalışma ayarı. Platformda makine ve şablonlardan üretilir.</summary>
+public sealed record AgentConfig(int Version, IReadOnlyList<MachineConfig> Machines);
+
+public sealed record MachineConfig(
+    Guid MachineId,
+    string Name,
+    PlcProtocol Protocol,
+    string Address,
+    int Port,
+    int Rack,
+    int Slot,
+    PlcCpuType CpuType,
+    int PollIntervalMs,
+    IReadOnlyList<TagConfig> Tags);
+
+public sealed record TagConfig(string Name, string Address, TagDataType DataType);
+
+public enum PlcProtocol { S7 = 0, ModbusTcp = 1, OpcUa = 2 }
+
+public enum PlcCpuType { S7200 = 0, S7300 = 10, S7400 = 20, S71200 = 30, S71500 = 40 }
+
+public enum TagDataType { Bool = 0, Int = 1, DInt = 2, Real = 3, Word = 4, DWord = 5, Byte = 6 }
+
+/// <summary>MQTT ile gönderilen veri paketi.</summary>
+public sealed record TelemetryMessage(long Ts, Dictionary<string, object?> Values);

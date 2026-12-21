@@ -1,0 +1,31 @@
+# /etc/iot2050-gw/iot2050.conf  -- IOT2050 saha ağ geçidi ayarları
+
+# --- Ağ ---
+# IOT2050'de üstteki port genelde eno1, alttaki eno2. 'ip -br link' ile kontrol edin.
+WAN_IF=eno1            # Fabrika / internet tarafı (DHCP veya statik)
+LAN_IF=eno2            # Makine ağı tarafı
+LAN_IP=192.168.0.250/24  # IOT2050'nin makine ağındaki IP'si (PLC ile çakışmasın)
+LAN_SUBNET=192.168.0.0/24
+
+# Birden çok sahada aynı makine ağı varsa her sahaya benzersiz bir sanal ağ verin
+# (ör. saha01=10.101.0.0/24, saha02=10.102.0.0/24). Boş bırakılırsa NAT kapalıdır.
+SANAL_SUBNET=
+
+# Devreye alma sırasında WAN üzerinden SSH'a izin ver (test bitince 'hayir' yapın)
+WAN_SSH=evet
+
+# --- NetBird (uzak erişim) ---
+NETBIRD_URL=https://nb.ornek.com
+SETUP_KEY=             # Panelden 'sahalar' grubu için oluşturulan setup key
+CIHAZ_ADI=saha01-iot2050
+
+# --- Veri toplama (MQTT köprüsü) ---
+SAHA_KODU=saha01       # sunucuda ./saha-ekle.sh ile oluşturulan kullanıcı
+MQTT_PAROLA=
+MERKEZ_NB_IP=100.64.0.1  # merkez sunucunun NetBird IP'si (02-netbird-istemci.sh çıktısı)
+
+# --- Fabrika onay anahtarı (Secomea'daki 'remote access enable' girişi) ---
+ONAY_ANAHTARI=hayir     # evet: anahtar kapalıyken tünel kapanır
+ONAY_GPIOCHIP=gpiochip0 # 'gpioinfo' ile bulun
+ONAY_HAT=0
+ONAY_AKTIF=1            # anahtar açıkken okunan değer (1 veya 0)

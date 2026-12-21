@@ -1,0 +1,17 @@
+[Unit]
+Description=IoT Uzak Servis Agent
+After=network-online.target netbird.service
+Wants=network-online.target
+
+[Service]
+Type=notify
+ExecStart=/opt/iot-agent/iot-agent
+WorkingDirectory=/opt/iot-agent
+Environment=DOTNET_ENVIRONMENT=Production
+Restart=always
+RestartSec=5
+# Agent netbird up/down ve GPIO için root yetkisi kullanır
+User=root
+
+[Install]
+WantedBy=multi-user.target

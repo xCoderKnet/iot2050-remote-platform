@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/IotPlatform.Agent/IotPlatform.Agent.csproj" />
+    <Project Path="src/IotPlatform.Contracts/IotPlatform.Contracts.csproj" />
+    <Project Path="src/IotPlatform.Web/IotPlatform.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/IotPlatform.Tests/IotPlatform.Tests.csproj" />
+  </Folder>
+</Solution>

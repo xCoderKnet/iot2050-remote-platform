@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <Version>0.1.0</Version>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <!-- .NET 10 (LTS) hedeflenir; bilgisayarda sadece daha yeni bir .NET varsa onunla da çalışır. -->
+    <RollForward>Major</RollForward>
+  </PropertyGroup>
+</Project>

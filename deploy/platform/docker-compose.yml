@@ -1,0 +1,67 @@
+# Merkez sunucuda platform: panel + PostgreSQL (TimescaleDB) + EMQX.
+# NetBird ayrıca deploy/altyapi/server/01-netbird-kur.sh ile kurulur; panel onun Traefik'i üzerinden yayınlanır.
+name: iot-platform
+
+services:
+  platform:
+    build:
+      context: ../..
+      dockerfile: deploy/platform/Dockerfile
+    restart: unless-stopped
+    depends_on: [db]
+    networks: [netbird, ic]
+    environment:
+      Database__Provider: Postgres
+      ConnectionStrings__DefaultConnection: Host=db;Database=iotplatform;Username=iot;Password=${DB_PASSWORD}
+      Platform__MqttHost: ${MQTT_PUBLIC_HOST}
+      Platform__MqttPort: "1883"
+      MqttIngest__Enabled: "true"
+      MqttIngest__Host: emqx
+      MqttIngest__Username: platform
+      MqttIngest__Password: ${MQTT_PLATFORM_PASSWORD}
+      MqttIngest__EmqxWebhookSecret: ${EMQX_WEBHOOK_SECRET}
+      NetBird__ManagementUrl: https://${NETBIRD_DOMAIN}
+      NetBird__ApiToken: ${NETBIRD_API_TOKEN}
+      NetBird__DevicesGroupId: ${NETBIRD_DEVICES_GROUP_ID}
+      Seed__AdminEmail: ${ADMIN_EMAIL}
+      Seed__AdminPassword: ${ADMIN_PASSWORD}
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=netbird_netbird
+      - traefik.http.routers.platform.rule=Host(`${PANEL_DOMAIN}`)
+      - traefik.http.routers.platform.entrypoints=websecure
+      - traefik.http.routers.platform.tls.certresolver=letsencrypt
+      - traefik.http.services.platform.loadbalancer.server.port=8080
+
+  db:
+    image: timescale/timescaledb:latest-pg16
+    restart: unless-stopped
+    networks: [ic]
+    environment:
+      POSTGRES_DB: iotplatform
+      POSTGRES_USER: iot
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+
+  # Cihazlar 1883'e NetBird tüneli içinden bağlanır (sunucunun wt0 IP'si = MQTT_PUBLIC_HOST).
+  # Kimlik doğrulama EMQX panelinden HTTP olarak ayarlanır: platform /api/mqtt/auth ve /api/mqtt/acl
+  emqx:
+    image: emqx/emqx:5.8
+    restart: unless-stopped
+    networks: [ic]
+    ports:
+      - "${MQTT_PUBLIC_HOST}:1883:1883"
+      - "127.0.0.1:18083:18083"
+    volumes:
+      - emqx-data:/opt/emqx/data
+
+networks:
+  netbird:
+    name: netbird_netbird
+    external: true
+  ic: {}
+
+volumes:
+  db-data: {}
+  emqx-data: {}

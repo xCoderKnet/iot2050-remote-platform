@@ -1,0 +1,6 @@
+# Telegraf her şeyi okur
+user telegraf
+topic read iot/#
+
+# Her saha sadece kendi konusuna yazar: kullanıcı adı = saha kodu
+pattern readwrite iot/%u/#

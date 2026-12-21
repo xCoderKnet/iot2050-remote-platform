@@ -1,0 +1,86 @@
+@page "/sablonlar"
+@attribute [Authorize(Policy = Policies.ManagePlatform)]
+@rendermode InteractiveServer
+@inherits UserPage
+@inject ApplicationDbContext Db
+@inject DeviceService Devices
+
+<PageTitle>Makine şablonları</PageTitle>
+<h1>Makine şablonları</h1>
+<p class="text-secondary">Aynı modeldeki makineler için tag listesi. Şablon değişince bu şablonu kullanan tüm cihazlar yeni ayarı otomatik çeker.</p>
+<Alerts Message="@Message" Error="@Error" />
+
+<div class="input-group mb-3" style="max-width: 500px">
+    <input class="form-control" placeholder="Yeni şablon adı" @bind="newName" />
+    <button class="btn btn-primary" @onclick="AddTemplate" disabled="@string.IsNullOrWhiteSpace(newName)">Ekle</button>
+</div>
+
+@foreach (var t in templates)
+{
+    <div class="card mb-3"><div class="card-body">
+        <h5>@t.Name <small class="text-secondary">@t.Protocol · @t.CpuType · @t.PollIntervalMs ms</small></h5>
+        <table class="table table-sm">
+            <thead><tr><th>Ad</th><th>Adres</th><th>Tip</th><th>Birim</th><th></th></tr></thead>
+            <tbody>
+            @foreach (var tag in t.Tags.OrderBy(x => x.Name))
+            {
+                <tr><td>@tag.Name</td><td><code>@tag.Address</code></td><td>@tag.DataType</td><td>@tag.Unit</td>
+                    <td class="text-end"><button class="btn btn-sm btn-link text-danger" @onclick="() => RemoveTag(t, tag)">Sil</button></td></tr>
+            }
+            </tbody>
+        </table>
+        @{ var nt = NewTag(t.Id); }
+        <div class="row g-2">
+            <div class="col-md-3"><input class="form-control form-control-sm" placeholder="ad (ör. sicaklik)" @bind="nt.Name" /></div>
+            <div class="col-md-3"><input class="form-control form-control-sm" placeholder="adres (ör. DB1.DBD0)" @bind="nt.Address" /></div>
+            <div class="col-md-2">
+                <select class="form-select form-select-sm" @bind="nt.DataType">
+                    @foreach (var d in Enum.GetValues<TagDataType>()) { <option value="@d">@d</option> }
+                </select>
+            </div>
+            <div class="col-md-2"><input class="form-control form-control-sm" placeholder="birim" @bind="nt.Unit" /></div>
+            <div class="col-md-2"><button class="btn btn-sm btn-outline-primary w-100" @onclick="() => AddTag(t)">Tag ekle</button></div>
+        </div>
+    </div></div>
+}
+
+@code {
+    private List<MachineTemplate> templates = [];
+    private readonly Dictionary<Guid, TemplateTag> newTags = [];
+    private string newName = "";
+
+    private TemplateTag NewTag(Guid id) => newTags.TryGetValue(id, out var t) ? t : newTags[id] = new TemplateTag { TemplateId = id };
+
+    protected override async Task LoadAsync() =>
+        templates = await Db.MachineTemplates.Include(t => t.Tags).OrderBy(t => t.Name).ToListAsync();
+
+    private Task AddTemplate() => RunAsync(async () =>
+    {
+        Db.MachineTemplates.Add(new MachineTemplate { Name = newName.Trim() });
+        await Db.SaveChangesAsync();
+        newName = "";
+        await LoadAsync();
+    }, "Şablon eklendi.");
+
+    private Task AddTag(MachineTemplate t) => RunAsync(async () =>
+    {
+        var tag = NewTag(t.Id);
+        if (string.IsNullOrWhiteSpace(tag.Name) || string.IsNullOrWhiteSpace(tag.Address))
+            throw new InvalidOperationException("Tag adı ve adresi gerekli.");
+        tag.Name = tag.Name.Trim();
+        tag.Address = tag.Address.Trim().ToUpperInvariant();
+        Db.TemplateTags.Add(tag);
+        await Db.SaveChangesAsync();
+        newTags.Remove(t.Id);
+        await Devices.BumpConfigForTemplateAsync(t.Id);
+        await LoadAsync();
+    }, "Tag eklendi.");
+
+    private Task RemoveTag(MachineTemplate t, TemplateTag tag) => RunAsync(async () =>
+    {
+        Db.TemplateTags.Remove(tag);
+        await Db.SaveChangesAsync();
+        await Devices.BumpConfigForTemplateAsync(t.Id);
+        await LoadAsync();
+    }, "Tag silindi.");
+}
