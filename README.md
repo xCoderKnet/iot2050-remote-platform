@@ -53,7 +53,7 @@ Agent'ı PC'de denemek için: `src/IotPlatform.Agent/appsettings.Development.jso
 3. `deploy/platform/.env.example` → `.env`, değerleri doldurun, `docker compose up -d --build`.
 4. EMQX panelinde (`127.0.0.1:18083`, SSH tüneli ile) Authentication ve Authorization için HTTP sunucusu olarak `http://platform:8080/api/mqtt/auth` ve `/api/mqtt/acl` tanımlayın, `X-Emqx-Secret` başlığını ekleyin.
 
-Üretimde veritabanı PostgreSQL'dir ve şema migration ile güncellenir (`src/IotPlatform.Web/Data/Migrations`). Yeni migration: `dotnet ef migrations add <Ad> -p src/IotPlatform.Web`.
+Üretimde veritabanı PostgreSQL'dir ve şema migration ile güncellenir (`src/IotPlatform.Web/Data/Migrations`). Yeni migration (Identity ayarları Program.cs'ten gelsin diye uygulama üzerinden, PostgreSQL sağlayıcısıyla): `Database__Provider=Postgres ConnectionStrings__DefaultConnection="Host=localhost;Database=x;Username=x;Password=x" dotnet ef migrations add <Ad> -p src/IotPlatform.Web -o Data/Migrations`. Ardından `dotnet ef migrations has-pending-model-changes` boş dönmeli.
 
 ## Uzak erişim ("Bağlan")
 

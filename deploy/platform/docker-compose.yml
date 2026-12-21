@@ -25,6 +25,9 @@ services:
       NetBird__DevicesGroupId: ${NETBIRD_DEVICES_GROUP_ID}
       Seed__AdminEmail: ${ADMIN_EMAIL}
       Seed__AdminPassword: ${ADMIN_PASSWORD}
+      DataProtection__KeysPath: /keys
+    volumes:
+      - dp-keys:/keys
     labels:
       - traefik.enable=true
       - traefik.docker.network=netbird_netbird
@@ -63,5 +66,6 @@ networks:
   ic: {}
 
 volumes:
+  dp-keys: {}
   db-data: {}
   emqx-data: {}
