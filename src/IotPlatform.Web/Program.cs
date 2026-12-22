@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.AspNetCore.DataProtection;
 using System.Threading.RateLimiting;
 using IotPlatform.Web.Authorization;
@@ -12,6 +13,11 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Panel Türkçe: tarih/sayı biçimi tr-TR. Saat dilimi konteynerde TZ ile verilir (ör. Europe/Istanbul).
+var culture = CultureInfo.GetCultureInfo(builder.Configuration["Platform:Culture"] ?? "tr-TR");
+CultureInfo.DefaultThreadCurrentCulture = culture;
+CultureInfo.DefaultThreadCurrentUICulture = culture;
 
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 

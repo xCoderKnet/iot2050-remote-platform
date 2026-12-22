@@ -11,6 +11,7 @@ services:
     depends_on: [db]
     networks: [netbird, ic]
     environment:
+      TZ: Europe/Istanbul
       Database__Provider: Postgres
       ConnectionStrings__DefaultConnection: Host=db;Database=iotplatform;Username=iot;Password=${DB_PASSWORD}
       Platform__MqttHost: ${MQTT_PUBLIC_HOST}
