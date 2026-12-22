@@ -8,6 +8,7 @@
 @inject DeviceService Devices
 @inject RemoteAccessService Remote
 @inject TelemetryNotifier Notifier
+@inject IServiceScopeFactory ScopeFactory
 
 <PageTitle>@device?.Name</PageTitle>
 
@@ -187,18 +188,62 @@
         }
     }
 
-    protected override void OnInitialized() => Notifier.MachineUpdated += OnTelemetry;
-    public void Dispose() => Notifier.MachineUpdated -= OnTelemetry;
+    // Canlı yenileme: telemetri gelince ve 5 saniyede bir cihaz/makine durumu ile son değerler yenilenir.
+    // Ayrı DbContext kullanılır (sayfanın kendi bağlamı kullanıcı işlemlerine ayrılır) ve yenilemeler üst üste binmez.
+    private System.Threading.Timer? liveTimer;
+    private readonly SemaphoreSlim liveGate = new(1, 1);
+    private DateTimeOffset lastLive = DateTimeOffset.MinValue;
+
+    protected override void OnInitialized()
+    {
+        Notifier.MachineUpdated += OnTelemetry;
+        liveTimer = new System.Threading.Timer(_ => _ = InvokeAsync(RefreshLiveAsync), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+    }
+
+    public void Dispose()
+    {
+        Notifier.MachineUpdated -= OnTelemetry;
+        liveTimer?.Dispose();
+    }
 
     private void OnTelemetry(Guid machineId)
     {
         if (device?.Machines.Any(m => m.Id == machineId) != true) return;
-        _ = InvokeAsync(async () =>
+        if (DateTimeOffset.UtcNow - lastLive < TimeSpan.FromSeconds(1)) return;
+        _ = InvokeAsync(RefreshLiveAsync);
+    }
+
+    private async Task RefreshLiveAsync()
+    {
+        if (device is null || !await liveGate.WaitAsync(0)) return;
+        try
         {
+            lastLive = DateTimeOffset.UtcNow;
+            using var scope = ScopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var fresh = await db.Devices.AsNoTracking().Include(d => d.Machines).FirstOrDefaultAsync(d => d.Id == Id);
+            if (fresh is null) return;
+            device.LastSeenAt = fresh.LastSeenAt;
+            device.TunnelUp = fresh.TunnelUp;
+            device.ApprovalSwitchOn = fresh.ApprovalSwitchOn;
+            device.CpuTemperatureC = fresh.CpuTemperatureC;
+            device.DiskUsedPercent = fresh.DiskUsedPercent;
+            device.BufferedMessages = fresh.BufferedMessages;
+            device.AgentVersion = fresh.AgentVersion;
+            device.Status = fresh.Status;
+            foreach (var m in device.Machines)
+                if (fresh.Machines.FirstOrDefault(x => x.Id == m.Id) is { } fm) { m.Connected = fm.Connected; m.LastError = fm.LastError; }
             var ids = device.Machines.Select(m => m.Id).ToList();
-            latest = await Db.TagLatestValues.AsNoTracking().Where(v => ids.Contains(v.MachineId)).ToListAsync();
+            latest = await db.TagLatestValues.AsNoTracking().Where(v => ids.Contains(v.MachineId)).ToListAsync();
+            activeSessions = await db.RemoteSessions.AsNoTracking()
+                .Where(s => s.Status == RemoteSessionStatus.Active && ids.Contains(s.MachineId)).ToListAsync();
             StateHasChanged();
-        });
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Canlı yenileme hatası sayfayı düşürmesin; bir sonraki turda tekrar denenir.
+        }
+        finally { liveGate.Release(); }
     }
 
     private static string? Unit(Machine m, string tag) => m.Template?.Tags.FirstOrDefault(t => t.Name == tag)?.Unit;
