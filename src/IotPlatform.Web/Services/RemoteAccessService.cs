@@ -64,8 +64,11 @@ public sealed class RemoteAccessService(
             await EnsureDeviceGroupAsync(device, ct);
 
             var ports = machine.RemoteAccessPorts.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            // Cihazın kendisine SSH yalnızca Süper Admin'e; diğer roller sadece makine ağını görür.
+            string[] devicePorts = user.IsInRole(Roles.SuperAdmin) ? ["22"] : [];
             session.NetBirdPolicyId = await netBird.CreateAccessPolicyAsync(
-                $"oturum-{session.Id:N}", appUser.NetBirdGroupId, device.NetBirdGroupId!, ports, device.NetBirdResourceId, ct);
+                $"oturum-{session.Id:N}", appUser.NetBirdGroupId, device.NetBirdGroupId!, ports, device.NetBirdResourceId,
+                devicePorts, ct);
         }
         else
         {

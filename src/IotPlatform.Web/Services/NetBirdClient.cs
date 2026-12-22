@@ -70,9 +70,11 @@ public sealed class NetBirdClient(HttpClient http, IOptions<NetBirdOptions> opti
     /// Makine ağına erişim, cihazın "routing peer" olduğu NetBird Network kaynağı üzerinden geçer.
     /// </summary>
     public async Task<string> CreateAccessPolicyAsync(string name, string sourceGroupId, string destinationGroupId,
-        IEnumerable<string> ports, string? destinationResourceId = null, CancellationToken ct = default)
+        IEnumerable<string> ports, string? destinationResourceId = null, IEnumerable<string>? extraDevicePorts = null,
+        CancellationToken ct = default)
     {
-        object rule = destinationResourceId is null
+        var rules = new List<object>();
+        rules.Add(destinationResourceId is null
             ? new
             {
                 name, enabled = true, action = "accept", bidirectional = false, protocol = "tcp",
@@ -83,9 +85,19 @@ public sealed class NetBirdClient(HttpClient http, IOptions<NetBirdOptions> opti
                 name, enabled = true, action = "accept", bidirectional = false, protocol = "tcp",
                 ports = ports.ToArray(), sources = new[] { sourceGroupId },
                 destinationResource = new { id = destinationResourceId, type = "subnet" }
-            };
+            });
+
+        // Makine ağı kaynağı kullanılıyorsa cihazın kendisine (ör. SSH) ayrı kural.
+        var extra = extraDevicePorts?.ToArray() ?? [];
+        if (destinationResourceId is not null && extra.Length > 0)
+            rules.Add(new
+            {
+                name = $"{name}-cihaz", enabled = true, action = "accept", bidirectional = false, protocol = "tcp",
+                ports = extra, sources = new[] { sourceGroupId }, destinations = new[] { destinationGroupId }
+            });
+
         var policy = await SendAsync<PolicyDto>(Request(HttpMethod.Post, "api/policies",
-            new { name, description = "IotPlatform süreli erişim", enabled = true, rules = new[] { rule } }), ct);
+            new { name, description = "IotPlatform süreli erişim", enabled = true, rules }), ct);
         return policy.Id;
     }
 
