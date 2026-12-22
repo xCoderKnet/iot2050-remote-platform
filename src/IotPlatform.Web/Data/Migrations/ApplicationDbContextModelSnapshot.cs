@@ -287,6 +287,9 @@ namespace IotPlatform.Web.Data.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
 
+                    b.Property<bool>("OrdersEnabled")
+                        .HasColumnType("boolean");
+
                     b.Property<int>("PollIntervalMs")
                         .HasColumnType("integer");
 

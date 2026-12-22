@@ -39,7 +39,8 @@ public sealed record HeartbeatRequest(
     int BufferedMessages,
     IReadOnlyList<MachineConnectionStatus> Machines);
 
-public sealed record MachineConnectionStatus(Guid MachineId, bool Connected, string? LastError);
+/// <summary>OrdersEnabled: cihazın yerel ayarı bu makineye iş emri yazmaya izin veriyor.</summary>
+public sealed record MachineConnectionStatus(Guid MachineId, bool Connected, string? LastError, bool OrdersEnabled = false);
 
 public sealed record HeartbeatResponse(int ConfigVersion);
 
@@ -90,7 +91,8 @@ public enum WorkOrderStatus
     Cancelled = 8
 }
 
-public enum WorkMaterial { Boru = 1, Profil = 2, Sac = 3 }
+/// <summary>Siradaki: makine sırada hangi malzeme varsa onu kullanır.</summary>
+public enum WorkMaterial { Siradaki = 0, Boru = 1, Profil = 2, Sac = 3 }
 
 /// <summary>Cihaza giden iş emri. Sequence makine başına artar; aynı emrin iki kez işlenmesini engeller.</summary>
 public sealed record WorkOrderDto(Guid Id, Guid MachineId, int Sequence, string OrderNo, WorkMaterial Material,

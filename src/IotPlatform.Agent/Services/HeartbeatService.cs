@@ -1,3 +1,4 @@
+using IotPlatform.Agent.Plc;
 using IotPlatform.Contracts;
 using Microsoft.Extensions.Options;
 
@@ -32,7 +33,11 @@ public sealed class HeartbeatService(
                     system.DiskUsedPercent(),
                     system.UptimeSeconds(),
                     outbox.Count(),
-                    polling.Status);
+                    [.. polling.Status.Select(s => s with
+                    {
+                        OrdersEnabled = config.Current.Machines.FirstOrDefault(m => m.MachineId == s.MachineId) is { } m
+                                        && WorkOrderTargetFactory.CanWrite(m, options.Value)
+                    })]);
                 var res = await platform.HeartbeatAsync(hb, stoppingToken);
                 if (res is not null && (first || res.ConfigVersion != config.Current.Version))
                     await config.RefreshAsync(stoppingToken);

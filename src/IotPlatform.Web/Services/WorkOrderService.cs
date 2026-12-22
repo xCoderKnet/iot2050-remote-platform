@@ -43,6 +43,18 @@ public sealed partial class WorkOrderService(ApplicationDbContext db, AccessScop
         if (machine is null || !await scope.CanSeeDeviceAsync(user, machine.DeviceId, ct))
             throw new WorkOrderException("Makine bulunamadı veya yetkiniz yok.");
         Validate(req);
+        if (!machine.OrdersEnabled) throw new WorkOrderException("Bu makineye iş emri yazma cihazda açık değil.");
+        if (machine.Protocol == PlcProtocol.S7)
+        {
+            // PLC emri numarasıyla izler: DInt olmalı ve süren/bitmiş başka emirle karışmamalı.
+            var no = req.OrderNo.Trim();
+            if (!int.TryParse(no, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) || n == 0 || no[0] == '0')
+                throw new WorkOrderException("Bu makinede emir no sadece rakam olmalı (1 - 2147483647).");
+            if (await db.WorkOrders.AnyAsync(o => o.MachineId == machineId && o.OrderNo == no && o.Status != WorkOrderStatus.Rejected
+                                                  && o.Status != WorkOrderStatus.Failed && o.Status != WorkOrderStatus.Cancelled
+                                                  && o.Status != WorkOrderStatus.TimedOut, ct))
+                throw new WorkOrderException($"{no} numaralı emir bu makineye zaten gönderilmiş.");
+        }
 
         var now = clock.GetUtcNow();
         var order = new WorkOrder
@@ -183,6 +195,8 @@ public sealed partial class WorkOrderService(ApplicationDbContext db, AccessScop
                        .SetProperty(o => o.Message, "Makineden cevap gelmedi. Makineden kontrol edin; emir kendiliğinden yeniden gönderilmez.")
                        .SetProperty(o => o.UpdatedAt, now), ct);
     }
+
+    public static string DisplayName(WorkMaterial m) => m == WorkMaterial.Siradaki ? "Sıradaki" : m.ToString();
 
     public static string DisplayName(WorkOrderStatus s) => s switch
     {

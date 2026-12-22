@@ -12,19 +12,26 @@ public sealed class SimulatedMachine
     public static TimeSpan PartTime { get; set; } = TimeSpan.FromSeconds(2);
     private readonly Lock _lock = new();
     private WorkOrderDto? _order;
+    private int _runningSequence;
+    private int _answered;
+    private MachineReply? _lastReply;
     private DateTime _started;
 
     private int Produced => _order is null ? 0 : (int)Math.Min(_order.Quantity, (DateTime.UtcNow - _started) / PartTime);
     private bool Running => _order is not null && Produced < _order.Quantity;
 
-    public MachineReply Submit(WorkOrderDto order)
+    public int NextSequence { get { lock (_lock) return _answered + 1; } }
+
+    public void Submit(WorkOrderDto order, int sequence)
     {
         lock (_lock)
         {
-            if (Running) return new(MachineReplyKind.Rejected, 1, "Makine çalışıyor.", 0);
+            _answered = sequence;
+            _lastReply = Running ? new(MachineReplyKind.Rejected, 1, "Makine çalışıyor.", 0) : null;
+            if (_lastReply is not null) return;
             _order = order;
+            _runningSequence = sequence;
             _started = DateTime.UtcNow;
-            return new(MachineReplyKind.Accepted, 0, null, 0);
         }
     }
 
@@ -32,7 +39,8 @@ public sealed class SimulatedMachine
     {
         lock (_lock)
         {
-            if (_order?.Sequence != sequence) return new(MachineReplyKind.None, null, null, 0);
+            if (sequence == _answered && _lastReply is not null) return _lastReply;
+            if (_order is null || _runningSequence != sequence) return new(MachineReplyKind.None, null, null, 0);
             return new(Running ? MachineReplyKind.Accepted : MachineReplyKind.Completed, 0, null, Produced);
         }
     }

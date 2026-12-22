@@ -24,22 +24,22 @@
 {
     <div class="card mb-3"><div class="card-body">
         <h5>Yeni iş emri</h5>
-        @if (machine.Protocol != PlcProtocol.Simulated)
+        @if (!machine.OrdersEnabled)
         {
-            <div class="alert alert-warning small">Bu makineye iş emri yazma henüz açık değil. Şimdilik sadece sanal makineler emir alıyor.</div>
+            <div class="alert alert-warning small">Bu makineye iş emri yazma cihazda açık değil ya da cihaz henüz bildirmedi.</div>
         }
         <div class="row g-2 align-items-end">
             <div class="col-md-3"><label class="form-label small" for="no">Emir no</label><input id="no" class="form-control form-control-sm" maxlength="20" @bind="orderNo" /></div>
             <div class="col-md-2"><label class="form-label small" for="mat">Malzeme</label>
                 <select id="mat" class="form-select form-select-sm" @bind="material">
-                    @foreach (var m in Enum.GetValues<WorkMaterial>()) { <option value="@m">@m</option> }
+                    @foreach (var m in Enum.GetValues<WorkMaterial>()) { <option value="@m">@WorkOrderService.DisplayName(m)</option> }
                 </select></div>
             <div class="col-md-2"><label class="form-label small" for="boy">Parça boyu (mm)</label><input id="boy" type="number" step="0.1" min="0" class="form-control form-control-sm" @bind="length" /></div>
             <div class="col-md-2"><label class="form-label small" for="adet">Adet</label><input id="adet" type="number" min="1" class="form-control form-control-sm" @bind="quantity" /></div>
             <div class="col-md-3"><label class="form-label small" for="dosya">Dosya (isteğe bağlı, en fazla 16 MB)</label>
                 <InputFile @key="fileKey" id="dosya" class="form-control form-control-sm" accept="@string.Join(",", WorkOrderService.AllowedExtensions)" OnChange="e => file = e.File" /></div>
         </div>
-        <button class="btn btn-primary btn-sm mt-3" disabled="@(sending || machine.Protocol != PlcProtocol.Simulated)" @onclick="Send">@(sending ? "Gönderiliyor..." : "Gönder")</button>
+        <button class="btn btn-primary btn-sm mt-3" disabled="@(sending || !machine.OrdersEnabled)" @onclick="Send">@(sending ? "Gönderiliyor..." : "Gönder")</button>
         <span class="small text-secondary ms-2">Emir makineyi başlatmaz, operatör başlatır.</span>
     </div></div>
 }
@@ -56,7 +56,7 @@ else
         @foreach (var o in orders)
         {
             <tr>
-                <td>@o.Sequence</td><td>@o.OrderNo</td><td>@o.Material</td><td class="text-end">@o.PartLengthMm.ToString("0.#")</td>
+                <td>@o.Sequence</td><td>@o.OrderNo</td><td>@WorkOrderService.DisplayName(o.Material)</td><td class="text-end">@o.PartLengthMm.ToString("0.#")</td>
                 <td class="text-end">@o.Produced / @o.Quantity</td><td>@o.FileName</td>
                 <td><span class="badge @Badge(o.Status)">@WorkOrderService.DisplayName(o.Status)</span>
                     @if (o.Message is not null) { <div class="small text-secondary">@o.Message</div> }</td>
@@ -97,7 +97,9 @@ else
         try
         {
             using var scope = ScopeFactory.CreateScope();
-            orders = await scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().WorkOrders.AsNoTracking()
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            machine.OrdersEnabled = await db.Machines.Where(m => m.Id == MachineId).Select(m => m.OrdersEnabled).FirstOrDefaultAsync();
+            orders = await db.WorkOrders.AsNoTracking()
                 .Where(o => o.MachineId == MachineId).OrderByDescending(o => o.Sequence).Take(50).ToListAsync();
             StateHasChanged();
         }

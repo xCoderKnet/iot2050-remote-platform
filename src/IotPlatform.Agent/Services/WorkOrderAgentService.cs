@@ -11,9 +11,10 @@ namespace IotPlatform.Agent.Services;
 /// Kural: "Cihazda" bildirimi sunucuya ulaşmadan makineye yazılmaz; yazılmış emir bir daha yazılmaz.
 /// </summary>
 public sealed class WorkOrderAgentService(IOptions<AgentOptions> options, IdentityStore identity, PlatformClient platform,
-    ConfigStore config, ILogger<WorkOrderAgentService> log) : BackgroundService
+    ConfigStore config, ILogger<WorkOrderAgentService> log, Func<MachineConfig, IWorkOrderTarget?>? createTarget = null) : BackgroundService
 {
     private readonly ConcurrentDictionary<Guid, byte> _active = new();
+    private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _machineGates = new();
     private string Root => Path.Combine(options.Value.DataDirectory, "orders");
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -48,54 +49,89 @@ public sealed class WorkOrderAgentService(IOptions<AgentOptions> options, Identi
     private async Task HandleAsync(WorkOrderDto order, CancellationToken ct)
     {
         var machine = config.Current.Machines.FirstOrDefault(m => m.MachineId == order.MachineId);
-        var target = machine is null ? null : WorkOrderTargetFactory.Create(machine);
+        await using var target = machine is null ? null : createTarget?.Invoke(machine) ?? WorkOrderTargetFactory.Create(machine, options.Value);
         if (target is null)
         {
             await ReportAsync(order, WorkOrderStatus.Failed,
-                machine is null ? "Makine cihazın ayarında yok ya da veri toplama kapalı." : "Bu makineye iş emri yazma henüz açık değil.", ct);
+                machine is null ? "Makine cihazın ayarında yok ya da veri toplama kapalı." : "Bu makineye iş emri yazma cihazda açık değil.", ct);
             return;
         }
 
-        if (order.Status == WorkOrderStatus.OnDevice)
+        int sequence;
+        if (order.Status == WorkOrderStatus.Pending)
         {
-            // Agent tam yazma sırasında kapanmış: yazıldı mı bilinmiyor, ikinci kez yazma.
-            if ((await target.ReadReplyAsync(order.Sequence, ct)).Kind == MachineReplyKind.None)
-            {
-                await ReportAsync(order, WorkOrderStatus.Failed, "Cihaz yeniden başladı, emrin yazılıp yazılmadığı belirsiz. Makineden kontrol edin.", ct);
-                return;
-            }
-            if (!await ReportAsync(order, WorkOrderStatus.Written, null, ct)) return;
-        }
-        else if (order.Status == WorkOrderStatus.Pending)
-        {
-            string? file;
-            try { file = await DownloadAsync(order, ct); }
+            try { await DownloadAsync(order, ct); }
             catch (InvalidDataException ex) { await ReportAsync(order, WorkOrderStatus.Failed, ex.Message, ct); return; }
 
-            // Tek deneme: bildirim ulaşmazsa makineye yazılmaz, emir sunucuda Bekliyor kalır ve yeniden alınır.
-            if (!await platform.ReportOrderAsync(order.Id, new(WorkOrderStatus.OnDevice, null, null, null), ct)) return;
-            try { await target.WriteAsync(order, file, ct); }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
+            // Makinede tek emir alanı var: önceki emir cevaplanmadan yenisi yazılmaz.
+            var gate = _machineGates.GetOrAdd(order.MachineId, _ => new(1, 1));
+            await gate.WaitAsync(ct);
+            try
             {
-                await ReportAsync(order, WorkOrderStatus.Failed, $"Makineye yazılamadı: {ex.Message}", ct);
-                return;
+                // Tek deneme: bildirim ulaşmazsa makineye yazılmaz, emir sunucuda Bekliyor kalır ve yeniden alınır.
+                if (!await platform.ReportOrderAsync(order.Id, new(WorkOrderStatus.OnDevice, null, null, null), ct)) return;
+                try
+                {
+                    sequence = await target.GetNextSequenceAsync(ct);
+                    await SaveSequenceAsync(order, sequence, ct); // yazmadan önce: agent kapanırsa cevap yine bulunur
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    await ReportAsync(order, WorkOrderStatus.Failed, $"Makineye yazılmadı: {ex.Message}", ct);
+                    return;
+                }
+                string? unsure = null;
+                try { await target.WriteAsync(order, sequence, ct); }
+                catch (Exception ex) when (!ct.IsCancellationRequested) { unsure = $"Yazma yarıda kesildi ({ex.Message}). Makinenin cevabı bekleniyor."; }
+                log.LogInformation("İş emri {No} makineye yazıldı ({Machine}, sıra {Sequence}).", order.OrderNo, machine!.Name, sequence);
+                if (!await ReportAsync(order, WorkOrderStatus.Written, unsure, ct)) return;
+                await WaitForAnswerAsync(order, target, sequence, ct);
             }
-            log.LogInformation("İş emri {No} makineye yazıldı ({Machine}).", order.OrderNo, machine!.Name);
-            if (!await ReportAsync(order, WorkOrderStatus.Written, null, ct)) return;
+            finally { gate.Release(); }
+        }
+        else if (await LoadSequenceAsync(order, ct) is { } saved)
+        {
+            sequence = saved;
+            if (order.Status == WorkOrderStatus.OnDevice && !await ReportAsync(order, WorkOrderStatus.Written, "Cihaz yeniden başladı, makinenin cevabı bekleniyor.", ct)) return;
+        }
+        else
+        {
+            await ReportAsync(order, WorkOrderStatus.Failed, order.Status == WorkOrderStatus.OnDevice
+                ? "Cihaz yeniden başladı, emir makineye yazılmadı." : "Cihazdaki emir kaydı kayıp. Makineden kontrol edin.", ct);
+            return;
         }
 
-        await TrackAsync(order, target, ct);
+        await TrackAsync(order, target, sequence, ct);
     }
 
-    private async Task TrackAsync(WorkOrderDto order, IWorkOrderTarget target, CancellationToken ct)
+    /// <summary>PLC cevap verene kadar (en fazla 30 sn) emir alanını başka emre kapalı tutar.</summary>
+    private static async Task WaitForAnswerAsync(WorkOrderDto order, IWorkOrderTarget target, int sequence, CancellationToken ct)
+    {
+        for (var end = DateTime.UtcNow.AddSeconds(30); DateTime.UtcNow < end; await Task.Delay(200, ct))
+            try { if ((await target.ReadReplyAsync(order, sequence, ct)).Kind != MachineReplyKind.None) return; }
+            catch (Exception) when (!ct.IsCancellationRequested) { /* TrackAsync yeniden dener ve günlüğe yazar */ }
+    }
+
+    private string SequencePath(WorkOrderDto order) => Path.Combine(Root, order.Id.ToString("N"), "sira.txt");
+
+    private async Task SaveSequenceAsync(WorkOrderDto order, int sequence, CancellationToken ct)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(SequencePath(order))!);
+        await File.WriteAllTextAsync(SequencePath(order), sequence.ToString(), ct);
+    }
+
+    private async Task<int?> LoadSequenceAsync(WorkOrderDto order, CancellationToken ct) =>
+        File.Exists(SequencePath(order)) && int.TryParse(await File.ReadAllTextAsync(SequencePath(order), ct), out var n) ? n : null;
+
+    private async Task TrackAsync(WorkOrderDto order, IWorkOrderTarget target, int sequence, CancellationToken ct)
     {
         var accepted = order.Status == WorkOrderStatus.Accepted;
-        var lastProduced = -1;
+        (int, string?) last = (-1, null);
         var giveUp = DateTime.UtcNow.AddMinutes(10); // cevap hiç gelmezse; sunucu zaten zaman aşımı gösterir
         while (true)
         {
             MachineReply reply;
-            try { reply = await target.ReadReplyAsync(order.Sequence, ct); }
+            try { reply = await target.ReadReplyAsync(order, sequence, ct); }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 log.LogWarning("İş emri {No} cevabı okunamadı: {Message}", order.OrderNo, ex.Message);
@@ -110,13 +146,13 @@ public sealed class WorkOrderAgentService(IOptions<AgentOptions> options, Identi
                 case MachineReplyKind.Completed:
                     await ReportAsync(order, WorkOrderStatus.Completed, null, ct, reply.Code, reply.Produced);
                     return;
-                case MachineReplyKind.Accepted when !accepted || reply.Produced != lastProduced:
-                    if (!await ReportAsync(order, WorkOrderStatus.Accepted, null, ct, reply.Code, reply.Produced)) return;
+                case MachineReplyKind.Accepted when !accepted || (reply.Produced, reply.Message) != last:
+                    if (!await ReportAsync(order, WorkOrderStatus.Accepted, reply.Message, ct, reply.Code, reply.Produced)) return;
                     accepted = true;
-                    lastProduced = reply.Produced;
+                    last = (reply.Produced, reply.Message);
                     break;
                 case MachineReplyKind.None when accepted:
-                    await ReportAsync(order, WorkOrderStatus.Failed, "Makine bu emri artık göstermiyor (başka emir ya da yeniden başlatma).", ct);
+                    await ReportAsync(order, WorkOrderStatus.Failed, "Makine bu emri bıraktı: yerine başka emir alınmış ya da PLC belleği sıfırlanmış.", ct);
                     return;
                 case MachineReplyKind.None when DateTime.UtcNow > giveUp:
                     return;
@@ -125,9 +161,9 @@ public sealed class WorkOrderAgentService(IOptions<AgentOptions> options, Identi
         }
     }
 
-    private async Task<string?> DownloadAsync(WorkOrderDto order, CancellationToken ct)
+    private async Task DownloadAsync(WorkOrderDto order, CancellationToken ct)
     {
-        if (order.FileName is null) return null;
+        if (order.FileName is null) return;
         var bytes = await platform.GetOrderFileAsync(order.Id, ct);
         if (bytes.Length != order.FileSize || !Convert.ToHexString(SHA256.HashData(bytes)).Equals(order.FileSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Dosya bozuk geldi (SHA-256 tutmuyor). Makineye yazılmadı.");
@@ -135,7 +171,6 @@ public sealed class WorkOrderAgentService(IOptions<AgentOptions> options, Identi
         var dir = Directory.CreateDirectory(Path.Combine(Root, order.Id.ToString("N"))).FullName;
         var path = Path.Combine(dir, Path.GetFileName(order.FileName));
         await File.WriteAllBytesAsync(path, bytes, ct);
-        return path;
     }
 
     private void DeleteOldFiles()

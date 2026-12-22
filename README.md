@@ -67,7 +67,13 @@ Agent şifreli bağlantı ister ve sunucu sertifikasını ilk bağlantıda kayde
 
 ## İş emri ve dosya gönderme
 
-Panelde cihaz sayfası → makine → **İş emirleri**. Cihaz emri sunucudan kendisi çeker (`/api/agent/orders`), dosyanın SHA-256 özetini doğrular, makineye yazar ve cevabı bildirir. Emir makineyi başlatmaz. Şu an sadece **Sanal** protokollü makineler emir alır; S7 ve OPC UA için `WorkOrderTargetFactory` boş döner ve emir "Hata" olur.
+Panelde cihaz sayfası → makine → **İş emirleri**. Cihaz emri sunucudan kendisi çeker (`/api/agent/orders`), dosyanın SHA-256 özetini doğrular, makineye yazar ve cevabı bildirir. Emir makineyi başlatmaz. **Sanal** makineler her zaman emir alır. Gerçek S7 makineye yazma varsayılan olarak kapalıdır ve sadece cihazda, `/etc/iot-agent/appsettings.json` içinde açılır:
+
+```json
+{ "Agent": { "OrderWriteMachines": [ "<makine kimliği>" ] } }
+```
+
+S7'de yalnızca DB101 (IoT_Emir) yazılır, cevap DB102'den (IoT_Durum) okunur; alanlar `S7OrderTarget.cs` içindedir. OPC UA makineye emir yazma henüz yok.
 
 ## Uzak erişim ("Bağlan")
 

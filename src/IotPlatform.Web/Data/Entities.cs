@@ -117,6 +117,8 @@ public class Machine
 
     public bool DataCollectionEnabled { get; set; } = true;
     public bool Connected { get; set; }
+    /// <summary>Cihaz bu makineye iş emri yazabiliyor (cihazın yerel ayarı, kalp atışından).</summary>
+    public bool OrdersEnabled { get; set; }
     public string? LastError { get; set; }
 }
 

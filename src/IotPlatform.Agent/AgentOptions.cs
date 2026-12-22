@@ -17,6 +17,11 @@ public sealed class AgentOptions
     /// <summary>Geliştirme için: sertifika doğrulamasını kapatır. Sahada ASLA true yapmayın.</summary>
     public bool AllowInvalidCertificates { get; set; }
     public ApprovalSwitchOptions ApprovalSwitch { get; set; } = new();
+    /// <summary>
+    /// İş emri yazılabilecek gerçek makinelerin kimlikleri. Boş = yazma kapalı. Panelden değiştirilemez.
+    /// S7'de yalnızca DB101 (IoT_Emir) yazılır.
+    /// </summary>
+    public List<Guid> OrderWriteMachines { get; set; } = [];
     /// <summary>OPC UA oturum bilgileri, makine kimliğine göre. Parola panelde değil sadece bu cihazda durur.</summary>
     public Dictionary<string, OpcUaMachineOptions> OpcUa { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }

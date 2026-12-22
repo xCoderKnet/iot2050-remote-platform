@@ -127,6 +127,7 @@ public sealed class DeviceService(
             var s = hb.Machines.First(x => x.MachineId == m.Id);
             m.Connected = s.Connected;
             m.LastError = s.LastError;
+            m.OrdersEnabled = s.OrdersEnabled;
         }
         await db.SaveChangesAsync(ct);
         return new HeartbeatResponse(device.ConfigVersion);

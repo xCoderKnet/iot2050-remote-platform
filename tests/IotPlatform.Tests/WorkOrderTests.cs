@@ -26,7 +26,7 @@ public class WorkOrderTests(AgentApiTests.Factory factory) : IClassFixture<Agent
 
     private sealed record Rig(Guid DeviceId, Guid MachineId, WorkOrderAgentService Agent, string Dir);
 
-    private async Task<Rig> SetupAsync(PlcProtocol protocol = PlcProtocol.Simulated)
+    private async Task<Rig> SetupAsync(PlcProtocol protocol = PlcProtocol.Simulated, IS7DbAccess? plc = null)
     {
         SimulatedMachine.PartTime = TimeSpan.FromMilliseconds(300);
         using var scope = factory.Services.CreateScope();
@@ -34,7 +34,7 @@ public class WorkOrderTests(AgentApiTests.Factory factory) : IClassFixture<Agent
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var created = await devices.CreateAsync(Admin, "GW");
         var enroll = await devices.EnrollAsync(new(created.EnrollmentToken, "SN", "h", "0"));
-        var machine = new Machine { DeviceId = created.DeviceId, Name = "Abkant", Protocol = protocol };
+        var machine = new Machine { DeviceId = created.DeviceId, Name = "Abkant", Protocol = protocol, OrdersEnabled = true };
         db.Machines.Add(machine);
         await db.SaveChangesAsync();
 
@@ -46,14 +46,15 @@ public class WorkOrderTests(AgentApiTests.Factory factory) : IClassFixture<Agent
         var platform = new PlatformClient(http, identity);
         var config = new ConfigStore(options, platform, NullLogger<ConfigStore>.Instance);
         await config.RefreshAsync(default);
-        return new(created.DeviceId, machine.Id, new(options, identity, platform, config, NullLogger<WorkOrderAgentService>.Instance), dir);
+        return new(created.DeviceId, machine.Id, new(options, identity, platform, config, NullLogger<WorkOrderAgentService>.Instance,
+            plc is null ? null : _ => new S7OrderTarget(plc)), dir);
     }
 
-    private async Task<WorkOrder> SendAsync(Guid machineId, string no, int qty = 2, string? file = null, byte[]? content = null, ClaimsPrincipal? user = null)
+    private async Task<WorkOrder> SendAsync(Guid machineId, string no, int qty = 2, string? file = null, byte[]? content = null, ClaimsPrincipal? user = null, double length = 500)
     {
         using var scope = factory.Services.CreateScope();
         return await scope.ServiceProvider.GetRequiredService<WorkOrderService>()
-            .CreateAsync(user ?? Admin, machineId, new(no, WorkMaterial.Boru, 500, qty, file, content));
+            .CreateAsync(user ?? Admin, machineId, new(no, WorkMaterial.Boru, length, qty, file, content));
     }
 
     private async Task<WorkOrder> GetAsync(Guid id)
@@ -116,7 +117,7 @@ public class WorkOrderTests(AgentApiTests.Factory factory) : IClassFixture<Agent
         var r = await UntilAsync(o.Id, x => x.Status > S.Written);
         Assert.Equal(S.Failed, r.Status);
         Assert.Contains("SHA-256", r.Message);
-        Assert.Equal(MachineReplyKind.None, SimulatedMachine.For(rig.MachineId).Reply(o.Sequence).Kind);
+        Assert.Equal(MachineReplyKind.None, SimulatedMachine.For(rig.MachineId).Reply(1).Kind);
         await rig.Agent.StopAsync(default);
     }
 
@@ -129,7 +130,7 @@ public class WorkOrderTests(AgentApiTests.Factory factory) : IClassFixture<Agent
         await rig.Agent.StartAsync(default);
         var r = await UntilAsync(o.Id, x => x.Status > S.Written);
         Assert.Equal(S.Failed, r.Status);
-        Assert.Equal(MachineReplyKind.None, SimulatedMachine.For(rig.MachineId).Reply(o.Sequence).Kind);
+        Assert.Equal(MachineReplyKind.None, SimulatedMachine.For(rig.MachineId).Reply(1).Kind);
         await rig.Agent.StopAsync(default);
     }
 
@@ -139,11 +140,11 @@ public class WorkOrderTests(AgentApiTests.Factory factory) : IClassFixture<Agent
     public async Task Real_machines_refuse_orders(PlcProtocol protocol)
     {
         var rig = await SetupAsync(protocol);
-        var o = await SendAsync(rig.MachineId, "IE-1");
+        var o = await SendAsync(rig.MachineId, "1001");
         await rig.Agent.StartAsync(default);
         var r = await UntilAsync(o.Id, x => x.Status > S.Written);
         Assert.Equal(S.Failed, r.Status);
-        Assert.Contains("henüz açık değil", r.Message);
+        Assert.Contains("cihazda açık değil", r.Message);
         await rig.Agent.StopAsync(default);
     }
 
@@ -181,6 +182,137 @@ public class WorkOrderTests(AgentApiTests.Factory factory) : IClassFixture<Agent
         var p = await SendAsync(rig.MachineId, "IE-2");
         await orders.CancelAsync(Admin, p.Id);
         Assert.False(await orders.ReportAsync(rig.DeviceId, p.Id, new(S.OnDevice, null, null, null))); // iptal edilen emir makineye gidemez
+    }
+
+    [Fact]
+    public async Task S7_handshake_accept_run_reject_and_complete()
+    {
+        var plc = new FakePlc();
+        plc.AnswerOnly(41); // daha önce 41 emir cevaplanmış
+        var rig = await SetupAsync(PlcProtocol.S7, plc);
+        await rig.Agent.StartAsync(default);
+        var a = await SendAsync(rig.MachineId, "1001", 2, "PARCA_1.dxf", [1, 2], length: 900);
+        var r = await UntilAsync(a.Id, o => o.Status == S.Accepted);
+        Assert.Equal("Operatörün başlatması bekleniyor.", r.Message);
+        Assert.Equal((42, 1001, 900f, 2, "PARCA_1.dxf"), (plc.I32(101, 0), plc.I32(101, 4), plc.F32(101, 16), plc.I32(101, 20), plc.Text()));
+
+        plc.Start();
+        await UntilAsync(a.Id, o => o.Message == "Çalışıyor.");
+        var b = await SendAsync(rig.MachineId, "1002", length: 900);
+        r = await UntilAsync(b.Id, o => o.Status > S.Written);
+        Assert.Equal((S.Rejected, 1), (r.Status, r.ResultCode));
+        plc.Produce(1);
+        await UntilAsync(a.Id, o => o.Produced == 1 && o.Status == S.Accepted); // ret, süren emri bozmaz
+        plc.Produce(2);
+        await UntilAsync(a.Id, o => o.Status == S.Completed && o.Produced == 2);
+
+        var c = await SendAsync(rig.MachineId, "1003", length: 500);
+        r = await UntilAsync(c.Id, o => o.Status > S.Written);
+        Assert.Equal((S.Rejected, 3), (r.Status, r.ResultCode));
+        await Assert.ThrowsAsync<WorkOrderException>(() => SendAsync(rig.MachineId, "1001", length: 900)); // aynı numara
+        await Assert.ThrowsAsync<WorkOrderException>(() => SendAsync(rig.MachineId, "IE-1", length: 900));
+        Assert.True(plc.OnlyOrderDbWritten);
+        await rig.Agent.StopAsync(default);
+    }
+
+    [Fact]
+    public async Task S7_two_orders_at_once_are_both_answered_and_replaced_one_is_reported()
+    {
+        var plc = new FakePlc();
+        var rig = await SetupAsync(PlcProtocol.S7, plc);
+        var a = await SendAsync(rig.MachineId, "1", length: 900);
+        var b = await SendAsync(rig.MachineId, "2", length: 900);
+        await rig.Agent.StartAsync(default);
+        await UntilAsync(b.Id, o => o.Status is S.Accepted or S.Failed);
+        await UntilAsync(a.Id, o => o.Status is S.Accepted or S.Failed);
+        await Task.Delay(2500);
+        // Başlatılmamış emrin yerine yenisi geçer: biri makinede bekler, diğeri "bıraktı" olur; ikisi de kaybolmaz.
+        var states = new[] { await GetAsync(a.Id), await GetAsync(b.Id) };
+        Assert.Single(states, o => o.Status == S.Accepted && o.OrderNo == plc.I32(102, 8).ToString());
+        Assert.Contains("bıraktı", Assert.Single(states, o => o.Status == S.Failed).Message);
+        Assert.Equal(2, plc.I32(102, 0));
+        await rig.Agent.StopAsync(default);
+    }
+
+    [Fact]
+    public async Task S7_stopped_plc_is_never_written()
+    {
+        var plc = new FakePlc { Running = false };
+        var rig = await SetupAsync(PlcProtocol.S7, plc);
+        var o = await SendAsync(rig.MachineId, "7", length: 900);
+        await rig.Agent.StartAsync(default);
+        var r = await UntilAsync(o.Id, x => x.Status > S.Written);
+        Assert.Equal(S.Failed, r.Status);
+        Assert.Contains("PLC programı çalışmıyor", r.Message);
+        Assert.Equal(0, plc.Writes);
+        await rig.Agent.StopAsync(default);
+    }
+
+    [Fact]
+    public async Task S7_order_is_followed_after_agent_restart_without_second_write()
+    {
+        var plc = new FakePlc();
+        var rig = await SetupAsync(PlcProtocol.S7, plc);
+        var o = await SendAsync(rig.MachineId, "7", length: 900);
+        await rig.Agent.StartAsync(default);
+        await UntilAsync(o.Id, x => x.Status == S.Accepted);
+        await rig.Agent.StopAsync(default);
+        var writes = plc.Writes;
+        await SetAsync(o.Id, x => x.Status = S.OnDevice); // sunucu "yazıldı" bildirimini alamamış
+        await rig.Agent.StartAsync(default);
+        await UntilAsync(o.Id, x => x.Status == S.Accepted);
+        Assert.Equal(writes, plc.Writes);
+        await rig.Agent.StopAsync(default);
+    }
+
+    /// <summary>BoruLazer.scl'deki "Is emri" bölümünün aynısı; DB101/DB102 düzeni DB_YAPISI.md'den.</summary>
+    private sealed class FakePlc : IS7DbAccess
+    {
+        private readonly Lock _lock = new();
+        private readonly Dictionary<int, byte[]> _db = new() { [101] = new byte[58], [102] = new byte[78] };
+        private int _life;
+        private bool _machineRunning;
+        public bool Running { get; init; } = true;
+        public int Writes { get; private set; }
+        public bool OnlyOrderDbWritten { get; private set; } = true;
+
+        public int I32(int db, int o) { lock (_lock) return System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(_db[db].AsSpan(o)); }
+        public float F32(int db, int o) { lock (_lock) return System.Buffers.Binary.BinaryPrimitives.ReadSingleBigEndian(_db[db].AsSpan(o)); }
+        public string Text() { lock (_lock) { Assert.Equal(32, _db[101][24]); return System.Text.Encoding.ASCII.GetString(_db[101], 26, _db[101][25]); } }
+        private short I16(int db, int o) => System.Buffers.Binary.BinaryPrimitives.ReadInt16BigEndian(_db[db].AsSpan(o));
+        private void Set(int o, int v) => System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(_db[102].AsSpan(o), v);
+        private void Set16(int o, int v) => System.Buffers.Binary.BinaryPrimitives.WriteInt16BigEndian(_db[102].AsSpan(o), (short)v);
+        public void AnswerOnly(int sequence) { lock (_lock) { Set(0, sequence); System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(_db[101], sequence); } }
+        public void Start() { lock (_lock) { _machineRunning = true; Set16(24, 2); } }
+        public void Produce(int n) { lock (_lock) { Set(20, n); if (n >= I32(102, 16)) { _machineRunning = false; Set16(24, 3); } } }
+
+        private void Scan()
+        {
+            if (!Running) return;
+            Set(74, ++_life);
+            var sequence = I32(101, 0);
+            if (sequence == 0 || sequence == I32(102, 0)) return;
+            var boy = F32(101, 16);
+            var ret = _machineRunning ? 1 : I16(101, 12) is < 0 or > 2 ? 2 : !(boy >= 800 && boy <= 1200) ? 3
+                : I32(101, 20) is < 1 or > 10000 ? 4 : I32(101, 4) <= 0 ? 5 : 0;
+            if (ret == 0) { Set(8, I32(101, 4)); Set(12, I32(101, 8)); Set(16, I32(101, 20)); Set(20, 0); Set16(24, 1); }
+            Set16(4, ret == 0 ? 1 : 2);
+            Set16(6, ret);
+            Set(0, sequence);
+        }
+
+        public Task<byte[]> ReadAsync(int db, int offset, int count, CancellationToken ct)
+        {
+            lock (_lock) { Scan(); return Task.FromResult(_db[db].AsSpan(offset, count).ToArray()); }
+        }
+
+        public Task WriteAsync(int db, int offset, byte[] data, CancellationToken ct)
+        {
+            lock (_lock) { Writes++; OnlyOrderDbWritten &= db == 101; data.CopyTo(_db[db], offset); Scan(); }
+            return Task.CompletedTask;
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     [Theory]

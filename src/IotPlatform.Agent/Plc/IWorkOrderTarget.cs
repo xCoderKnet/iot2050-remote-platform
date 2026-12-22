@@ -9,35 +9,32 @@ public sealed record MachineReply(MachineReplyKind Kind, int? Code, string? Mess
 
 /// <summary>
 /// İş emrinin makineye yazılması. Bilerek dar: genel tag yazma yoktur, makine buradan başlatılamaz.
+/// Sıra: GetNextSequenceAsync → numara diske kaydedilir → WriteAsync → ReadReplyAsync.
 /// </summary>
-public interface IWorkOrderTarget
+public interface IWorkOrderTarget : IAsyncDisposable
 {
-    Task WriteAsync(WorkOrderDto order, string? filePath, CancellationToken ct);
+    /// <summary>Makinenin bekleyeceği sıra numarası. Cevaplanmamış emir varsa hata verir.</summary>
+    Task<int> GetNextSequenceAsync(CancellationToken ct);
+    Task WriteAsync(WorkOrderDto order, int sequence, CancellationToken ct);
     /// <summary>Sadece okur; agent yeniden başladığında da güvenle çağrılır.</summary>
-    Task<MachineReply> ReadReplyAsync(int sequence, CancellationToken ct);
+    Task<MachineReply> ReadReplyAsync(WorkOrderDto order, int sequence, CancellationToken ct);
 }
 
 public static class WorkOrderTargetFactory
 {
-    /// <summary>null: bu makineye iş emri yazma yolu yok. S7 ve OPC UA yazma, gerçek makinede onaydan sonra eklenecek.</summary>
-    public static IWorkOrderTarget? Create(MachineConfig m) => m.Protocol switch
-    {
-        PlcProtocol.Simulated => new SimulatedOrderTarget(m.MachineId),
-        _ => null
-    };
+    /// <summary>Gerçek makineye yazma ancak cihazın yerel ayarında (Agent:OrderWriteMachines) izin varsa açıktır.</summary>
+    public static bool CanWrite(MachineConfig m, AgentOptions options) =>
+        m.Protocol == PlcProtocol.Simulated || (m.Protocol == PlcProtocol.S7 && options.OrderWriteMachines.Contains(m.MachineId));
+
+    public static IWorkOrderTarget? Create(MachineConfig m, AgentOptions options) => !CanWrite(m, options) ? null
+        : m.Protocol == PlcProtocol.S7 ? new S7OrderTarget(new S7DbAccess(m)) : new SimulatedOrderTarget(m.MachineId);
 }
 
 public sealed class SimulatedOrderTarget(Guid machineId) : IWorkOrderTarget
 {
-    private MachineReply? _rejected;
-
-    public Task WriteAsync(WorkOrderDto order, string? filePath, CancellationToken ct)
-    {
-        var r = SimulatedMachine.For(machineId).Submit(order);
-        _rejected = r.Kind == MachineReplyKind.Rejected ? r : null;
-        return Task.CompletedTask;
-    }
-
-    public Task<MachineReply> ReadReplyAsync(int sequence, CancellationToken ct) =>
-        Task.FromResult(_rejected ?? SimulatedMachine.For(machineId).Reply(sequence));
+    private readonly SimulatedMachine _m = SimulatedMachine.For(machineId);
+    public Task<int> GetNextSequenceAsync(CancellationToken ct) => Task.FromResult(_m.NextSequence);
+    public Task WriteAsync(WorkOrderDto order, int sequence, CancellationToken ct) { _m.Submit(order, sequence); return Task.CompletedTask; }
+    public Task<MachineReply> ReadReplyAsync(WorkOrderDto order, int sequence, CancellationToken ct) => Task.FromResult(_m.Reply(sequence));
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
