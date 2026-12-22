@@ -109,7 +109,7 @@ public sealed partial class WorkOrderService(ApplicationDbContext db, AccessScop
     [GeneratedRegex(@"\A[A-Za-z0-9._-]{1,20}\z")] private static partial Regex OrderNoRegex();
     [GeneratedRegex(@"\A[A-Za-z0-9_-][A-Za-z0-9 ._-]{0,59}\z")] private static partial Regex FileNameRegex();
 
-    /// <summary>Sadece cihaz henüz almamışsa iptal edilir; makineye yazılmış emir makineden iptal edilir.</summary>
+    /// <summary>Bekleyen emir hemen iptal olur. Makinenin kabul ettiği emir için cihaz makineden iptal ister; çalışan emri makine bırakmaz.</summary>
     public async Task CancelAsync(ClaimsPrincipal user, Guid orderId, CancellationToken ct = default)
     {
         if (!CanSend(user)) throw new WorkOrderException("Yetkiniz yok.");
@@ -119,8 +119,14 @@ public sealed partial class WorkOrderService(ApplicationDbContext db, AccessScop
         var now = clock.GetUtcNow();
         var changed = await db.WorkOrders.Where(x => x.Id == orderId && x.Status == WorkOrderStatus.Pending)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, WorkOrderStatus.Cancelled).SetProperty(x => x.UpdatedAt, now), ct);
-        if (changed == 0) throw new WorkOrderException("Cihaz emri almış, panelden iptal edilemez.");
-        await audit.WriteAsync(user, "İş emri iptal edildi", nameof(Machine), o.MachineId.ToString(), o.OrderNo, o.Machine.Device.Site?.CustomerId, ct);
+        if (changed == 0)
+        {
+            changed = await db.WorkOrders.Where(x => x.Id == orderId && x.Status == WorkOrderStatus.Accepted)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.CancelRequested, true), ct);
+            if (changed == 0) throw new WorkOrderException("Emir bu durumdayken iptal edilemez.");
+            notifier.Publish(o.Machine.DeviceId);
+        }
+        await audit.WriteAsync(user, "İş emri iptali istendi", nameof(Machine), o.MachineId.ToString(), o.OrderNo, o.Machine.Device.Site?.CustomerId, ct);
     }
 
     /// <summary>Cihazın bitmemiş emirleri. Bekleyen emir yoksa wait kadar yeni emir beklenir.</summary>
@@ -137,7 +143,7 @@ public sealed partial class WorkOrderService(ApplicationDbContext db, AccessScop
             .Where(o => o.Machine.DeviceId == deviceId && o.Status <= WorkOrderStatus.Accepted)
             .OrderBy(o => o.Sequence)
             .Select(o => new WorkOrderDto(o.Id, o.MachineId, o.Sequence, o.OrderNo, o.Material, o.PartLengthMm, o.Quantity,
-                o.FileName, o.FileSize, o.FileSha256, o.Status))
+                o.FileName, o.FileSize, o.FileSha256, o.Status, o.CancelRequested))
             .ToListAsync(ct);
     }
 
@@ -160,6 +166,7 @@ public sealed partial class WorkOrderService(ApplicationDbContext db, AccessScop
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, u.Status)
                 .SetProperty(x => x.ResultCode, u.ResultCode)
                 .SetProperty(x => x.Message, message)
+                .SetProperty(x => x.CancelRequested, x => x.CancelRequested && !u.CancelHandled)
                 .SetProperty(x => x.Produced, x => u.Produced ?? x.Produced)
                 .SetProperty(x => x.UpdatedAt, now), ct);
         if (changed == 0) return false;
@@ -176,7 +183,7 @@ public sealed partial class WorkOrderService(ApplicationDbContext db, AccessScop
         WorkOrderStatus.OnDevice => to is WorkOrderStatus.Written or WorkOrderStatus.Failed,
         WorkOrderStatus.Written or WorkOrderStatus.TimedOut =>
             to is WorkOrderStatus.Accepted or WorkOrderStatus.Rejected or WorkOrderStatus.Completed or WorkOrderStatus.Failed,
-        WorkOrderStatus.Accepted => to is WorkOrderStatus.Accepted or WorkOrderStatus.Completed or WorkOrderStatus.Failed,
+        WorkOrderStatus.Accepted => to is WorkOrderStatus.Accepted or WorkOrderStatus.Completed or WorkOrderStatus.Failed or WorkOrderStatus.Cancelled,
         _ => false
     };
 

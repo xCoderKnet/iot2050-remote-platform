@@ -146,6 +146,8 @@ public class WorkOrder
     public long FileSize { get; set; }
     public string? FileSha256 { get; set; }
     public WorkOrderStatus Status { get; set; }
+    /// <summary>Makinede başlatılmayı bekleyen emir için iptal istendi; sonucu makine belirler.</summary>
+    public bool CancelRequested { get; set; }
     public int? ResultCode { get; set; }
     public string? Message { get; set; }
     public int Produced { get; set; }

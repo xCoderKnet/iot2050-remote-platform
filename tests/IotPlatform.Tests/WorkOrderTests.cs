@@ -57,6 +57,12 @@ public class WorkOrderTests(AgentApiTests.Factory factory) : IClassFixture<Agent
             .CreateAsync(user ?? Admin, machineId, new(no, WorkMaterial.Boru, length, qty, file, content));
     }
 
+    private async Task CancelAsync(Guid id)
+    {
+        using var scope = factory.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<WorkOrderService>().CancelAsync(Admin, id);
+    }
+
     private async Task<WorkOrder> GetAsync(Guid id)
     {
         using var scope = factory.Services.CreateScope();
@@ -216,21 +222,31 @@ public class WorkOrderTests(AgentApiTests.Factory factory) : IClassFixture<Agent
     }
 
     [Fact]
-    public async Task S7_two_orders_at_once_are_both_answered_and_replaced_one_is_reported()
+    public async Task S7_two_orders_at_once_are_both_answered_and_waiting_one_can_be_cancelled()
     {
         var plc = new FakePlc();
         var rig = await SetupAsync(PlcProtocol.S7, plc);
         var a = await SendAsync(rig.MachineId, "1", length: 900);
         var b = await SendAsync(rig.MachineId, "2", length: 900);
         await rig.Agent.StartAsync(default);
-        await UntilAsync(b.Id, o => o.Status is S.Accepted or S.Failed);
-        await UntilAsync(a.Id, o => o.Status is S.Accepted or S.Failed);
-        await Task.Delay(2500);
-        // Başlatılmamış emrin yerine yenisi geçer: biri makinede bekler, diğeri "bıraktı" olur; ikisi de kaybolmaz.
-        var states = new[] { await GetAsync(a.Id), await GetAsync(b.Id) };
-        Assert.Single(states, o => o.Status == S.Accepted && o.OrderNo == plc.I32(102, 8).ToString());
-        Assert.Contains("bıraktı", Assert.Single(states, o => o.Status == S.Failed).Message);
-        Assert.Equal(2, plc.I32(102, 0));
+        var states = new[] { await UntilAsync(a.Id, o => o.Status is S.Accepted or S.Rejected), await UntilAsync(b.Id, o => o.Status is S.Accepted or S.Rejected) };
+        Assert.Equal(6, Assert.Single(states, o => o.Status == S.Rejected).ResultCode);
+        var waiting = Assert.Single(states, o => o.Status == S.Accepted);
+        Assert.Equal(waiting.OrderNo, plc.I32(102, 8).ToString());
+
+        await CancelAsync(waiting.Id);
+        await UntilAsync(waiting.Id, o => o.Status == S.Cancelled);
+        Assert.Equal(3, plc.I32(102, 0));
+
+        // Çalışan emir iptal edilemez ve izlenmeye devam eder.
+        var c = await SendAsync(rig.MachineId, "3", length: 900);
+        await UntilAsync(c.Id, o => o.Status == S.Accepted);
+        plc.Start();
+        await CancelAsync(c.Id);
+        var refused = await UntilAsync(c.Id, o => o.Message?.StartsWith("İptal edilemedi") == true || o.Status != S.Accepted);
+        Assert.Equal((S.Accepted, false), (refused.Status, refused.CancelRequested));
+        plc.Produce(2);
+        await UntilAsync(c.Id, o => o.Status == S.Completed);
         await rig.Agent.StopAsync(default);
     }
 
@@ -293,9 +309,12 @@ public class WorkOrderTests(AgentApiTests.Factory factory) : IClassFixture<Agent
             var sequence = I32(101, 0);
             if (sequence == 0 || sequence == I32(102, 0)) return;
             var boy = F32(101, 16);
-            var ret = _machineRunning ? 1 : I16(101, 12) is < 0 or > 2 ? 2 : !(boy >= 800 && boy <= 1200) ? 3
+            var pending = _db[102][25] == 1;
+            var cancel = pending && !_machineRunning && I32(101, 4) == I32(102, 8) && I32(101, 20) == 0;
+            var ret = cancel ? 0 : _machineRunning ? 1 : pending ? 6 : I16(101, 12) is < 0 or > 2 ? 2 : !(boy >= 800 && boy <= 1200) ? 3
                 : I32(101, 20) is < 1 or > 10000 ? 4 : I32(101, 4) <= 0 ? 5 : 0;
-            if (ret == 0) { Set(8, I32(101, 4)); Set(12, I32(101, 8)); Set(16, I32(101, 20)); Set(20, 0); Set16(24, 1); }
+            if (cancel) Set16(24, 0);
+            else if (ret == 0) { Set(8, I32(101, 4)); Set(12, I32(101, 8)); Set(16, I32(101, 20)); Set(20, 0); Set16(24, 1); }
             Set16(4, ret == 0 ? 1 : 2);
             Set16(6, ret);
             Set(0, sequence);

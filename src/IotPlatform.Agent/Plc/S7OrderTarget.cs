@@ -47,6 +47,21 @@ public sealed class S7OrderTarget(IS7DbAccess plc) : IWorkOrderTarget
         await plc.WriteAsync(OrderDb, 0, data[..4], ct);
     }
 
+    /// <summary>PLC kuralı: aynı EmirNo, Adet = 0 ve yeni sıra numarası iptal demektir.</summary>
+    public Task WriteCancelAsync(WorkOrderDto order, int sequence, CancellationToken ct) => WriteAsync(order with { Quantity = 0 }, sequence, ct);
+
+    public async Task<MachineReply> ReadCancelReplyAsync(int sequence, CancellationToken ct)
+    {
+        var s = await plc.ReadAsync(StatusDb, 0, 8, ct);
+        var code = BinaryPrimitives.ReadInt16BigEndian(s.AsSpan(6));
+        return (BinaryPrimitives.ReadInt32BigEndian(s) == sequence, BinaryPrimitives.ReadInt16BigEndian(s.AsSpan(4))) switch
+        {
+            (true, 1) => new(MachineReplyKind.Completed, 0, null, 0),
+            (true, 2) => new(MachineReplyKind.Rejected, code, RejectText(code), 0),
+            _ => new(MachineReplyKind.None, null, null, 0)
+        };
+    }
+
     public async Task<MachineReply> ReadReplyAsync(WorkOrderDto order, int sequence, CancellationToken ct) =>
         Decode(await plc.ReadAsync(StatusDb, 0, StatusHeadSize, ct), OrderNo(order), sequence);
 
@@ -98,6 +113,7 @@ public sealed class S7OrderTarget(IS7DbAccess plc) : IWorkOrderTarget
         3 => "Parça boyu makinenin sınırları dışında.",
         4 => "Adet makinenin sınırları dışında.",
         5 => "Emir no geçersiz.",
+        6 => "Makinede başlatılmayı bekleyen başka bir emir var. Önce onu iptal edin ya da bitirin.",
         _ => $"Makine reddetti (kod {code})."
     };
 

@@ -61,7 +61,8 @@ else
                 <td><span class="badge @Badge(o.Status)">@WorkOrderService.DisplayName(o.Status)</span>
                     @if (o.Message is not null) { <div class="small text-secondary">@o.Message</div> }</td>
                 <td class="small">@o.UserName</td><td class="small">@o.CreatedAt.ToLocalTime().ToString("g")</td>
-                <td>@if (o.Status == WorkOrderStatus.Pending && WorkOrderService.CanSend(User)) { <button class="btn btn-sm btn-link text-danger p-0" @onclick="() => Cancel(o)">İptal</button> }</td>
+                <td>@if (o.CancelRequested && o.Status == WorkOrderStatus.Accepted) { <span class="small text-secondary">İptal istendi</span> }
+                    else if (o.Status is WorkOrderStatus.Pending or WorkOrderStatus.Accepted && WorkOrderService.CanSend(User)) { <button class="btn btn-sm btn-link text-danger p-0" @onclick="() => Cancel(o)">İptal</button> }</td>
             </tr>
         }
         </tbody>
@@ -130,7 +131,7 @@ else
         sending = false;
     }
 
-    private Task Cancel(WorkOrder o) => RunAsync(async () => { await Orders.CancelAsync(User, o.Id); await RefreshAsync(); }, "İş emri iptal edildi.");
+    private Task Cancel(WorkOrder o) => RunAsync(async () => { await Orders.CancelAsync(User, o.Id); await RefreshAsync(); }, "İptal istendi.");
 
     private static string Badge(WorkOrderStatus s) => s switch
     {

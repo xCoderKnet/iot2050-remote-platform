@@ -16,6 +16,10 @@ public interface IWorkOrderTarget : IAsyncDisposable
     /// <summary>Makinenin bekleyeceği sıra numarası. Cevaplanmamış emir varsa hata verir.</summary>
     Task<int> GetNextSequenceAsync(CancellationToken ct);
     Task WriteAsync(WorkOrderDto order, int sequence, CancellationToken ct);
+    /// <summary>Başlatılmamış emri iptal ister. Numara GetNextSequenceAsync'ten alınır.</summary>
+    Task WriteCancelAsync(WorkOrderDto order, int sequence, CancellationToken ct);
+    /// <summary>Completed: iptal edildi, Rejected: makine bırakmadı, None: cevap yok.</summary>
+    Task<MachineReply> ReadCancelReplyAsync(int sequence, CancellationToken ct);
     /// <summary>Sadece okur; agent yeniden başladığında da güvenle çağrılır.</summary>
     Task<MachineReply> ReadReplyAsync(WorkOrderDto order, int sequence, CancellationToken ct);
 }
@@ -36,5 +40,7 @@ public sealed class SimulatedOrderTarget(Guid machineId) : IWorkOrderTarget
     public Task<int> GetNextSequenceAsync(CancellationToken ct) => Task.FromResult(_m.NextSequence);
     public Task WriteAsync(WorkOrderDto order, int sequence, CancellationToken ct) { _m.Submit(order, sequence); return Task.CompletedTask; }
     public Task<MachineReply> ReadReplyAsync(WorkOrderDto order, int sequence, CancellationToken ct) => Task.FromResult(_m.Reply(sequence));
+    public Task WriteCancelAsync(WorkOrderDto order, int sequence, CancellationToken ct) => WriteAsync(order with { Quantity = 0 }, sequence, ct);
+    public Task<MachineReply> ReadCancelReplyAsync(int sequence, CancellationToken ct) => Task.FromResult(_m.Reply(sequence));
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

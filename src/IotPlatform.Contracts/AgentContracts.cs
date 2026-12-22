@@ -96,6 +96,7 @@ public enum WorkMaterial { Siradaki = 0, Boru = 1, Profil = 2, Sac = 3 }
 
 /// <summary>Cihaza giden iş emri. Sequence makine başına artar; aynı emrin iki kez işlenmesini engeller.</summary>
 public sealed record WorkOrderDto(Guid Id, Guid MachineId, int Sequence, string OrderNo, WorkMaterial Material,
-    double PartLengthMm, int Quantity, string? FileName, long FileSize, string? FileSha256, WorkOrderStatus Status);
+    double PartLengthMm, int Quantity, string? FileName, long FileSize, string? FileSha256, WorkOrderStatus Status, bool CancelRequested = false);
 
-public sealed record WorkOrderStatusUpdate(WorkOrderStatus Status, int? ResultCode, string? Message, int? Produced);
+/// <summary>CancelHandled: iptal isteği sonuçlandı (makine kabul ya da ret verdi).</summary>
+public sealed record WorkOrderStatusUpdate(WorkOrderStatus Status, int? ResultCode, string? Message, int? Produced, bool CancelHandled = false);

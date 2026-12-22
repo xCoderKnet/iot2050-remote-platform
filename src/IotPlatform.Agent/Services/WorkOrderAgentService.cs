@@ -14,6 +14,7 @@ public sealed class WorkOrderAgentService(IOptions<AgentOptions> options, Identi
     ConfigStore config, ILogger<WorkOrderAgentService> log, Func<MachineConfig, IWorkOrderTarget?>? createTarget = null) : BackgroundService
 {
     private readonly ConcurrentDictionary<Guid, byte> _active = new();
+    private readonly ConcurrentDictionary<Guid, byte> _cancelRequests = new();
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _machineGates = new();
     private string Root => Path.Combine(options.Value.DataDirectory, "orders");
 
@@ -26,7 +27,10 @@ public sealed class WorkOrderAgentService(IOptions<AgentOptions> options, Identi
             try
             {
                 foreach (var order in await platform.GetOrdersAsync(wait, stoppingToken))
+                {
+                    if (order.CancelRequested) _cancelRequests.TryAdd(order.Id, 0);
                     if (_active.TryAdd(order.Id, 0)) _ = HandleSafelyAsync(order, stoppingToken);
+                }
                 wait = 15;
                 await Task.Delay(500, stoppingToken);
             }
@@ -43,7 +47,7 @@ public sealed class WorkOrderAgentService(IOptions<AgentOptions> options, Identi
         try { await HandleAsync(order, ct); }
         catch (Exception ex) when (!ct.IsCancellationRequested) { log.LogError(ex, "İş emri {No} işlenemedi.", order.OrderNo); }
         catch (OperationCanceledException) { }
-        finally { _active.TryRemove(order.Id, out _); }
+        finally { _cancelRequests.TryRemove(order.Id, out _); _active.TryRemove(order.Id, out _); }
     }
 
     private async Task HandleAsync(WorkOrderDto order, CancellationToken ct)
@@ -151,14 +155,45 @@ public sealed class WorkOrderAgentService(IOptions<AgentOptions> options, Identi
                     accepted = true;
                     last = (reply.Produced, reply.Message);
                     break;
+                case MachineReplyKind.None when accepted && _cancelRequests.ContainsKey(order.Id):
+                    await ReportAsync(order, WorkOrderStatus.Cancelled, null, ct); // iptal, agent kapanmadan hemen önce işlenmiş
+                    return;
                 case MachineReplyKind.None when accepted:
                     await ReportAsync(order, WorkOrderStatus.Failed, "Makine bu emri bıraktı: yerine başka emir alınmış ya da PLC belleği sıfırlanmış.", ct);
                     return;
                 case MachineReplyKind.None when DateTime.UtcNow > giveUp:
                     return;
             }
+            if (accepted && _cancelRequests.ContainsKey(order.Id) && await CancelAsync(order, target, reply, ct)) return;
             await Task.Delay(TimeSpan.FromSeconds(1), ct);
         }
+    }
+
+    /// <summary>true: emir kapandı, izleme bitsin. Bağlantı hatasında istek durur ve sonraki turda yeniden denenir.</summary>
+    private async Task<bool> CancelAsync(WorkOrderDto order, IWorkOrderTarget target, MachineReply current, CancellationToken ct)
+    {
+        var gate = _machineGates.GetOrAdd(order.MachineId, _ => new(1, 1));
+        await gate.WaitAsync(ct);
+        try
+        {
+            var sequence = await target.GetNextSequenceAsync(ct);
+            await target.WriteCancelAsync(order, sequence, ct);
+            for (var end = DateTime.UtcNow.AddSeconds(10); DateTime.UtcNow < end; await Task.Delay(200, ct))
+            {
+                var reply = await target.ReadCancelReplyAsync(sequence, ct);
+                if (reply.Kind == MachineReplyKind.None) continue;
+                if (reply.Kind != MachineReplyKind.Rejected)
+                {
+                    await ReportAsync(order, WorkOrderStatus.Cancelled, null, ct);
+                    return true;
+                }
+                _cancelRequests.TryRemove(order.Id, out _);
+                return !await ReportAsync(order, WorkOrderStatus.Accepted, $"İptal edilemedi: {reply.Message}", ct, reply.Code, current.Produced, cancelHandled: true);
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested) { log.LogWarning("İş emri {No} iptali yazılamadı: {Message}", order.OrderNo, ex.Message); }
+        finally { gate.Release(); }
+        return false;
     }
 
     private async Task DownloadAsync(WorkOrderDto order, CancellationToken ct)
@@ -181,11 +216,11 @@ public sealed class WorkOrderAgentService(IOptions<AgentOptions> options, Identi
     }
 
     /// <summary>İnternet kesikse gelene kadar dener. false: sunucu emri kapatmış.</summary>
-    private async Task<bool> ReportAsync(WorkOrderDto order, WorkOrderStatus status, string? message, CancellationToken ct, int? code = null, int? produced = null)
+    private async Task<bool> ReportAsync(WorkOrderDto order, WorkOrderStatus status, string? message, CancellationToken ct, int? code = null, int? produced = null, bool cancelHandled = false)
     {
         while (true)
         {
-            try { return await platform.ReportOrderAsync(order.Id, new(status, code, message, produced), ct); }
+            try { return await platform.ReportOrderAsync(order.Id, new(status, code, message, produced, cancelHandled), ct); }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 log.LogWarning("İş emri {No} durumu bildirilemedi: {Message}", order.OrderNo, ex.Message);
