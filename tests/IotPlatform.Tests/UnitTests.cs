@@ -99,4 +99,19 @@ public class OutboxTests
         using (var reopened = new Outbox(path, 100))
             Assert.True(reopened.Count() > 0); // yeniden başlatmada veri kaybolmaz
     }
+
+    [Theory]
+    [InlineData("DB1.DBB4", 1, 4)]
+    [InlineData("db12.dbd108", 12, 108)]
+    [InlineData("DB1.DBX128.0", 1, 128)]
+    public void LReal_address_is_parsed(string address, int db, int offset)
+        => Assert.Equal((db, offset), S7PlcReader.ParseDbByteAddress(address));
+
+    [Fact]
+    public void LReal_is_big_endian_double()
+    {
+        var bytes = new byte[8];
+        System.Buffers.Binary.BinaryPrimitives.WriteDoubleBigEndian(bytes, -123.456);
+        Assert.Equal(-123.456, S7PlcReader.LRealFromBigEndian(bytes));
+    }
 }

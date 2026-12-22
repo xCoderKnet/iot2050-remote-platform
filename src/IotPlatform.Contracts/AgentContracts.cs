@@ -62,7 +62,8 @@ public enum PlcProtocol { S7 = 0, ModbusTcp = 1, OpcUa = 2 }
 
 public enum PlcCpuType { S7200 = 0, S7300 = 10, S7400 = 20, S71200 = 30, S71500 = 40 }
 
-public enum TagDataType { Bool = 0, Int = 1, DInt = 2, Real = 3, Word = 4, DWord = 5, Byte = 6 }
+/// <summary>PLC tag tipi. UInt için Word, UDInt için DWord kullanın; LReal 8 bayttır (ör. DB1.DBB4 ya da DB1.DBD4).</summary>
+public enum TagDataType { Bool = 0, Int = 1, DInt = 2, Real = 3, Word = 4, DWord = 5, Byte = 6, LReal = 7 }
 
 /// <summary>MQTT ile gönderilen veri paketi.</summary>
 public sealed record TelemetryMessage(long Ts, Dictionary<string, object?> Values);

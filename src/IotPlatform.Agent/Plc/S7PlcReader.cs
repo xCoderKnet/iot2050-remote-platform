@@ -30,6 +30,14 @@ public sealed class S7PlcReader(MachineConfig machine) : IPlcReader
         var result = new Dictionary<string, object?>(tags.Count);
         foreach (var tag in tags)
         {
+            if (tag.DataType == TagDataType.LReal)
+            {
+                // S7netplus adres metniyle 8 baytlık okuma yapmaz: DB ve bayt ofsetini çözüp ham okuyoruz.
+                var (db, offset) = ParseDbByteAddress(tag.Address);
+                var bytes = await _plc.ReadBytesAsync(DataType.DataBlock, db, offset, 8, ct);
+                result[tag.Name] = LRealFromBigEndian(bytes);
+                continue;
+            }
             var raw = await _plc.ReadAsync(tag.Address, ct);
             result[tag.Name] = Convert(raw, tag.DataType);
         }
@@ -49,6 +57,22 @@ public sealed class S7PlcReader(MachineConfig machine) : IPlcReader
         (TagDataType.Byte, byte b) => b,
         _ => raw
     };
+
+    /// <summary>"DB1.DBB4", "DB1.DBW4", "DB1.DBD4" ya da "DB1.DBX4.0" → (1, 4).</summary>
+    public static (int Db, int Offset) ParseDbByteAddress(string address)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(address.Trim().ToUpperInvariant(),
+            @"^DB(\d+)\.DB[BWDX](\d+)(\.\d)?$");
+        if (!m.Success) throw new FormatException($"LReal için DB adresi bekleniyor (ör. DB1.DBB4): {address}");
+        return (int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value));
+    }
+
+    /// <summary>S7 LReal (IEEE 754 double, big-endian).</summary>
+    public static double LRealFromBigEndian(byte[] bytes)
+    {
+        if (bytes.Length < 8) throw new ArgumentException("LReal için 8 bayt gerekir.", nameof(bytes));
+        return Math.Round(System.Buffers.Binary.BinaryPrimitives.ReadDoubleBigEndian(bytes), 6);
+    }
 
     public ValueTask DisposeAsync()
     {
