@@ -76,10 +76,13 @@ builder.Services.AddScoped<AccessScope>();
 builder.Services.AddScoped<AuditService>();
 builder.Services.AddScoped<DeviceService>();
 builder.Services.AddScoped<RemoteAccessService>();
+builder.Services.AddScoped<WorkOrderService>();
+builder.Services.AddSingleton<WorkOrderNotifier>();
 builder.Services.AddSingleton<TelemetryNotifier>();
 builder.Services.AddSingleton<TelemetryStore>();
 builder.Services.AddHostedService<MqttIngestionService>();
 builder.Services.AddHostedService<RemoteSessionExpiryService>();
+builder.Services.AddHostedService<WorkOrderTimeoutService>();
 
 builder.Services.AddRateLimiter(o =>
 {

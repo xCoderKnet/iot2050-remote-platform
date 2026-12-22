@@ -65,6 +65,10 @@ Panelde şablonu **OPC UA** protokolüyle açın; tag adresi NodeId'dir (ör. `n
 
 Agent şifreli bağlantı ister ve sunucu sertifikasını ilk bağlantıda kaydeder; sertifika değişirse bağlanmaz. Agent'ın kendi sertifikası (`/var/lib/iot-agent/opcua/pki/own/certs`) makinede güvenilir olarak onaylanmalıdır.
 
+## İş emri ve dosya gönderme
+
+Panelde cihaz sayfası → makine → **İş emirleri**. Cihaz emri sunucudan kendisi çeker (`/api/agent/orders`), dosyanın SHA-256 özetini doğrular, makineye yazar ve cevabı bildirir. Emir makineyi başlatmaz. Şu an sadece **Sanal** protokollü makineler emir alır; S7 ve OPC UA için `WorkOrderTargetFactory` boş döner ve emir "Hata" olur.
+
 ## Uzak erişim ("Bağlan")
 
 Teknisyen panelde makineyi seçip **Bağlan** der. Platform yetkiyi ve makinedeki onay anahtarını kontrol eder, NetBird API ile **sadece o kullanıcıya, sadece o makinenin portlarına, süreli** bir erişim kuralı açar. Teknisyen PC'sindeki NetBird istemcisiyle TIA Portal'dan PLC'ye IP ile bağlanır. Süre dolunca kural silinir, her şey denetim kaydına yazılır.

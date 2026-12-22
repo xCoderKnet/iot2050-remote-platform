@@ -61,4 +61,20 @@ public sealed class PlatformClient(IHttpClientFactory httpFactory, IdentityStore
 
     public async Task<AgentConfig?> GetConfigAsync(CancellationToken ct) =>
         await (await ClientAsync(ct)).GetFromJsonAsync<AgentConfig>(AgentApi.ConfigPath, ct);
+
+    /// <summary>Bitmemiş iş emirleri. Yeni emir yoksa sunucu en fazla waitSeconds bekletir.</summary>
+    public async Task<List<WorkOrderDto>> GetOrdersAsync(int waitSeconds, CancellationToken ct) =>
+        await (await ClientAsync(ct)).GetFromJsonAsync<List<WorkOrderDto>>($"{AgentApi.OrdersPath}?wait={waitSeconds}", ct) ?? [];
+
+    public async Task<byte[]> GetOrderFileAsync(Guid orderId, CancellationToken ct) =>
+        await (await ClientAsync(ct)).GetByteArrayAsync($"{AgentApi.OrdersPath}/{orderId}/file", ct);
+
+    /// <summary>false: sunucu bu geçişi kabul etmiyor (ör. emir iptal edilmiş).</summary>
+    public async Task<bool> ReportOrderAsync(Guid orderId, WorkOrderStatusUpdate update, CancellationToken ct)
+    {
+        var res = await (await ClientAsync(ct)).PostAsJsonAsync($"{AgentApi.OrdersPath}/{orderId}/status", update, ct);
+        if (res.StatusCode is System.Net.HttpStatusCode.Conflict or System.Net.HttpStatusCode.NotFound) return false;
+        res.EnsureSuccessStatusCode();
+        return true;
+    }
 }

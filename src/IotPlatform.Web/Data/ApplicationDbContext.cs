@@ -14,6 +14,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<Machine> Machines => Set<Machine>();
     public DbSet<TechnicianAssignment> TechnicianAssignments => Set<TechnicianAssignment>();
     public DbSet<RemoteSession> RemoteSessions => Set<RemoteSession>();
+    public DbSet<WorkOrder> WorkOrders => Set<WorkOrder>();
+    public DbSet<WorkOrderFile> WorkOrderFiles => Set<WorkOrderFile>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<TagLatestValue> TagLatestValues => Set<TagLatestValue>();
     public DbSet<TagSample> TagSamples => Set<TagSample>();
@@ -68,6 +70,21 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         {
             e.HasOne(x => x.Machine).WithMany().HasForeignKey(x => x.MachineId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.Status, x.ExpiresAt });
+        });
+        b.Entity<WorkOrder>(e =>
+        {
+            e.Property(x => x.OrderNo).HasMaxLength(20).IsRequired();
+            e.Property(x => x.FileName).HasMaxLength(60);
+            e.Property(x => x.FileSha256).HasMaxLength(64);
+            e.Property(x => x.Message).HasMaxLength(500);
+            e.HasOne(x => x.Machine).WithMany().HasForeignKey(x => x.MachineId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.MachineId, x.Sequence }).IsUnique();
+            e.HasIndex(x => x.Status);
+        });
+        b.Entity<WorkOrderFile>(e =>
+        {
+            e.HasKey(x => x.WorkOrderId);
+            e.HasOne(x => x.WorkOrder).WithOne().HasForeignKey<WorkOrderFile>(x => x.WorkOrderId).OnDelete(DeleteBehavior.Cascade);
         });
         b.Entity<AuditLog>(e =>
         {

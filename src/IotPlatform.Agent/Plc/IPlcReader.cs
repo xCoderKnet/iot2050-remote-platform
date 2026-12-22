@@ -16,6 +16,7 @@ public static class PlcReaderFactory
     {
         PlcProtocol.S7 => new S7PlcReader(m),
         PlcProtocol.OpcUa => new OpcUaPlcReader(m, options, loggers),
+        PlcProtocol.Simulated => new SimulatedPlcReader(m),
         _ => throw new NotSupportedException($"{m.Protocol} protokolü henüz desteklenmiyor.")
     };
 }

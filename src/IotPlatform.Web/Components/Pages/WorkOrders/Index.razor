@@ -1,0 +1,143 @@
+@page "/is-emirleri/{MachineId:guid}"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inherits UserPage
+@implements IDisposable
+@inject AccessScope Scope
+@inject ApplicationDbContext Db
+@inject WorkOrderService Orders
+@inject IServiceScopeFactory ScopeFactory
+
+<PageTitle>İş emirleri</PageTitle>
+
+@if (machine is null)
+{
+    <p>Makine bulunamadı veya yetkiniz yok.</p>
+    return;
+}
+
+<h1>@machine.Name <small class="text-secondary">iş emirleri</small></h1>
+<p><a href="/cihazlar/@machine.DeviceId">← @machine.Device.Name</a></p>
+<Alerts Message="@Message" Error="@Error" />
+
+@if (WorkOrderService.CanSend(User))
+{
+    <div class="card mb-3"><div class="card-body">
+        <h5>Yeni iş emri</h5>
+        @if (machine.Protocol != PlcProtocol.Simulated)
+        {
+            <div class="alert alert-warning small">Bu makineye iş emri yazma henüz açık değil. Şimdilik sadece sanal makineler emir alıyor.</div>
+        }
+        <div class="row g-2 align-items-end">
+            <div class="col-md-3"><label class="form-label small" for="no">Emir no</label><input id="no" class="form-control form-control-sm" maxlength="20" @bind="orderNo" /></div>
+            <div class="col-md-2"><label class="form-label small" for="mat">Malzeme</label>
+                <select id="mat" class="form-select form-select-sm" @bind="material">
+                    @foreach (var m in Enum.GetValues<WorkMaterial>()) { <option value="@m">@m</option> }
+                </select></div>
+            <div class="col-md-2"><label class="form-label small" for="boy">Parça boyu (mm)</label><input id="boy" type="number" step="0.1" min="0" class="form-control form-control-sm" @bind="length" /></div>
+            <div class="col-md-2"><label class="form-label small" for="adet">Adet</label><input id="adet" type="number" min="1" class="form-control form-control-sm" @bind="quantity" /></div>
+            <div class="col-md-3"><label class="form-label small" for="dosya">Dosya (isteğe bağlı, en fazla 16 MB)</label>
+                <InputFile @key="fileKey" id="dosya" class="form-control form-control-sm" accept="@string.Join(",", WorkOrderService.AllowedExtensions)" OnChange="e => file = e.File" /></div>
+        </div>
+        <button class="btn btn-primary btn-sm mt-3" disabled="@(sending || machine.Protocol != PlcProtocol.Simulated)" @onclick="Send">@(sending ? "Gönderiliyor..." : "Gönder")</button>
+        <span class="small text-secondary ms-2">Emir makineyi başlatmaz, operatör başlatır.</span>
+    </div></div>
+}
+
+@if (orders.Count == 0)
+{
+    <p class="text-secondary">Henüz iş emri yok.</p>
+}
+else
+{
+    <table class="table table-sm">
+        <thead><tr><th>Sıra</th><th>Emir no</th><th>Malzeme</th><th class="text-end">Boy (mm)</th><th class="text-end">Üretilen</th><th>Dosya</th><th>Durum</th><th>Gönderen</th><th>Tarih</th><th></th></tr></thead>
+        <tbody>
+        @foreach (var o in orders)
+        {
+            <tr>
+                <td>@o.Sequence</td><td>@o.OrderNo</td><td>@o.Material</td><td class="text-end">@o.PartLengthMm.ToString("0.#")</td>
+                <td class="text-end">@o.Produced / @o.Quantity</td><td>@o.FileName</td>
+                <td><span class="badge @Badge(o.Status)">@WorkOrderService.DisplayName(o.Status)</span>
+                    @if (o.Message is not null) { <div class="small text-secondary">@o.Message</div> }</td>
+                <td class="small">@o.UserName</td><td class="small">@o.CreatedAt.ToLocalTime().ToString("g")</td>
+                <td>@if (o.Status == WorkOrderStatus.Pending && WorkOrderService.CanSend(User)) { <button class="btn btn-sm btn-link text-danger p-0" @onclick="() => Cancel(o)">İptal</button> }</td>
+            </tr>
+        }
+        </tbody>
+    </table>
+}
+
+@code {
+    [Parameter] public Guid MachineId { get; set; }
+
+    private Machine? machine;
+    private List<WorkOrder> orders = [];
+    private string orderNo = "";
+    private WorkMaterial material = WorkMaterial.Boru;
+    private double length = 1000;
+    private int quantity = 1;
+    private IBrowserFile? file;
+    private int fileKey;
+    private bool sending;
+    private System.Threading.Timer? timer;
+    private readonly SemaphoreSlim gate = new(1, 1);
+
+    protected override async Task LoadAsync()
+    {
+        machine = await Db.Machines.AsNoTracking().Include(m => m.Device).FirstOrDefaultAsync(m => m.Id == MachineId);
+        if (machine is null || !await Scope.CanSeeDeviceAsync(User, machine.DeviceId)) { machine = null; return; }
+        await RefreshAsync();
+        timer ??= new System.Threading.Timer(_ => _ = InvokeAsync(RefreshAsync), null, 2000, 2000);
+    }
+
+    private async Task RefreshAsync()
+    {
+        if (machine is null || !await gate.WaitAsync(0)) return;
+        try
+        {
+            using var scope = ScopeFactory.CreateScope();
+            orders = await scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().WorkOrders.AsNoTracking()
+                .Where(o => o.MachineId == MachineId).OrderByDescending(o => o.Sequence).Take(50).ToListAsync();
+            StateHasChanged();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { /* bir sonraki turda tekrar denenir */ }
+        finally { gate.Release(); }
+    }
+
+    private async Task Send()
+    {
+        if (sending) return;
+        sending = true;
+        await RunAsync(async () =>
+        {
+            byte[]? content = null;
+            if (file is not null)
+            {
+                if (file.Size > WorkOrderService.MaxFileBytes) throw new WorkOrderException("Dosya 16 MB'tan büyük.");
+                using var ms = new MemoryStream();
+                await file.OpenReadStream(WorkOrderService.MaxFileBytes).CopyToAsync(ms);
+                content = ms.ToArray();
+            }
+            await Orders.CreateAsync(User, MachineId, new(orderNo, material, length, quantity, file?.Name, content));
+            orderNo = "";
+            file = null;
+            fileKey++;
+            await RefreshAsync();
+        }, "İş emri gönderildi.");
+        sending = false;
+    }
+
+    private Task Cancel(WorkOrder o) => RunAsync(async () => { await Orders.CancelAsync(User, o.Id); await RefreshAsync(); }, "İş emri iptal edildi.");
+
+    private static string Badge(WorkOrderStatus s) => s switch
+    {
+        WorkOrderStatus.Completed or WorkOrderStatus.Accepted => "text-bg-success",
+        WorkOrderStatus.Rejected or WorkOrderStatus.Failed => "text-bg-danger",
+        WorkOrderStatus.TimedOut => "text-bg-warning",
+        WorkOrderStatus.Cancelled => "text-bg-secondary",
+        _ => "text-bg-info"
+    };
+
+    public void Dispose() => timer?.Dispose();
+}

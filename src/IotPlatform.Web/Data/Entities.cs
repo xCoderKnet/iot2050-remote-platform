@@ -128,6 +128,39 @@ public class TechnicianAssignment
     public Customer Customer { get; set; } = null!;
 }
 
+/// <summary>Panelden makineye gönderilen iş emri. Makineyi başlatmaz; başlatma operatördedir.</summary>
+public class WorkOrder
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid MachineId { get; set; }
+    public Machine Machine { get; set; } = null!;
+    /// <summary>Makine başına artan sıra numarası.</summary>
+    public int Sequence { get; set; }
+    public string OrderNo { get; set; } = "";
+    public WorkMaterial Material { get; set; } = WorkMaterial.Boru;
+    public double PartLengthMm { get; set; }
+    public int Quantity { get; set; }
+    public string? FileName { get; set; }
+    public long FileSize { get; set; }
+    public string? FileSha256 { get; set; }
+    public WorkOrderStatus Status { get; set; }
+    public int? ResultCode { get; set; }
+    public string? Message { get; set; }
+    public int Produced { get; set; }
+    public string? UserId { get; set; }
+    public string UserName { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>İş emrinin dosyası. Listelerde yüklenmesin diye ayrı tabloda.</summary>
+public class WorkOrderFile
+{
+    public Guid WorkOrderId { get; set; }
+    public WorkOrder WorkOrder { get; set; } = null!;
+    public byte[] Content { get; set; } = [];
+}
+
 public enum RemoteSessionStatus { Active = 0, Closed = 1, Expired = 2, Failed = 3 }
 
 /// <summary>"Bağlan" ile açılan süreli uzak erişim oturumu.</summary>

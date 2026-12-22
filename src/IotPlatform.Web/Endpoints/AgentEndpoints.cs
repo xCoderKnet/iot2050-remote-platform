@@ -29,6 +29,34 @@ public static class AgentEndpoints
             return device is null ? Results.Unauthorized() : Results.Ok(await devices.BuildConfigAsync(device.Id, ct));
         });
 
+        g.MapGet("/orders", async (HttpContext ctx, int? wait, DeviceService devices, WorkOrderService orders, CancellationToken ct) =>
+        {
+            var device = await AuthenticateAsync(ctx, devices, ct);
+            return device is null ? Results.Unauthorized()
+                : Results.Ok(await orders.OpenForDeviceAsync(device.Id, TimeSpan.FromSeconds(Math.Clamp(wait ?? 0, 0, 25)), ct));
+        });
+
+        g.MapGet("/orders/{id:guid}/file", async (HttpContext ctx, Guid id, DeviceService devices, WorkOrderService orders, CancellationToken ct) =>
+        {
+            var device = await AuthenticateAsync(ctx, devices, ct);
+            if (device is null) return Results.Unauthorized();
+            var content = await orders.FileForDeviceAsync(device.Id, id, ct);
+            return content is null ? Results.NotFound() : Results.Bytes(content, "application/octet-stream");
+        });
+
+        g.MapPost("/orders/{id:guid}/status", async (HttpContext ctx, Guid id, WorkOrderStatusUpdate req, DeviceService devices,
+            WorkOrderService orders, CancellationToken ct) =>
+        {
+            var device = await AuthenticateAsync(ctx, devices, ct);
+            if (device is null) return Results.Unauthorized();
+            return await orders.ReportAsync(device.Id, id, req, ct) switch
+            {
+                null => Results.NotFound(),
+                true => Results.NoContent(),
+                false => Results.Conflict()
+            };
+        });
+
         return app;
     }
 

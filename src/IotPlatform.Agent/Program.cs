@@ -37,6 +37,7 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<ApprovalSwitchServ
 builder.Services.AddHostedService(sp => sp.GetRequiredService<PollingService>());
 builder.Services.AddHostedService<MqttPublisherService>();
 builder.Services.AddHostedService<HeartbeatService>();
+builder.Services.AddHostedService<WorkOrderAgentService>();
 
 var host = builder.Build();
 var log = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("IotAgent");

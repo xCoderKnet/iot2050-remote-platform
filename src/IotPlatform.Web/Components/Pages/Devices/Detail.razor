@@ -86,6 +86,7 @@
                         <div class="small">PLC bağlantısı: @(m.Connected ? "✓" : "✗") @m.LastError</div>
                     </div>
                     <div class="text-end">
+                        <a class="btn btn-outline-primary btn-sm mb-1" href="/is-emirleri/@m.Id">İş emirleri</a>
                         @if (canRemote)
                         {
                             @if (session is null)

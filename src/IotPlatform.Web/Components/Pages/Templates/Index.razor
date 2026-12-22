@@ -15,6 +15,7 @@
     <select class="form-select" style="max-width: 130px" title="Protokol" @bind="newProtocol">
         <option value="@PlcProtocol.S7">S7</option>
         <option value="@PlcProtocol.OpcUa">OPC UA</option>
+        <option value="@PlcProtocol.Simulated">Sanal</option>
     </select>
     <button class="btn btn-primary" @onclick="AddTemplate" disabled="@string.IsNullOrWhiteSpace(newName)">Ekle</button>
 </div>
@@ -36,7 +37,7 @@
         @{ var nt = NewTag(t.Id); }
         <div class="row g-2">
             <div class="col-md-3"><input class="form-control form-control-sm" placeholder="ad (ör. sicaklik)" @bind="nt.Name" /></div>
-            <div class="col-md-3"><input class="form-control form-control-sm" placeholder="@(t.Protocol == PlcProtocol.OpcUa ? "ns=2;s=/Channel/..." : "adres (ör. DB1.DBD0)")" @bind="nt.Address" /></div>
+            <div class="col-md-3"><input class="form-control form-control-sm" placeholder="@(t.Protocol switch { PlcProtocol.OpcUa => "ns=2;s=/Channel/...", PlcProtocol.Simulated => "durum / uretilen / adet / sayac", _ => "adres (ör. DB1.DBD0)" })" @bind="nt.Address" /></div>
             <div class="col-md-2">
                 <select class="form-select form-select-sm" @bind="nt.DataType">
                     @foreach (var d in Enum.GetValues<TagDataType>()) { <option value="@d">@d</option> }
