@@ -34,6 +34,11 @@ public sealed class RemoteAccessService(
         if (!await scope.CanSeeDeviceAsync(user, machine.DeviceId, ct))
             throw new RemoteAccessException("Bu makineye erişim yetkiniz yok.");
 
+        // Blazor devresinde DbContext uzun ömürlü: sayfa açıldıktan sonra değişen port/cihaz bilgisi
+        // izlenen eski nesnede kalmasın diye veritabanından tazele.
+        await db.Entry(machine).ReloadAsync(ct);
+        await db.Entry(machine.Device).ReloadAsync(ct);
+
         var device = machine.Device;
         var now = clock.GetUtcNow();
         if (!device.IsOnline(now)) throw new RemoteAccessException("Cihaz çevrimdışı.");
