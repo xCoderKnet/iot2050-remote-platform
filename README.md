@@ -55,6 +55,16 @@ Agent'ı PC'de denemek için: `src/IotPlatform.Agent/appsettings.Development.jso
 
 Üretimde veritabanı PostgreSQL'dir ve şema migration ile güncellenir (`src/IotPlatform.Web/Data/Migrations`). Yeni migration (Identity ayarları Program.cs'ten gelsin diye uygulama üzerinden, PostgreSQL sağlayıcısıyla): `Database__Provider=Postgres ConnectionStrings__DefaultConnection="Host=localhost;Database=x;Username=x;Password=x" dotnet ef migrations add <Ad> -p src/IotPlatform.Web -o Data/Migrations`. Ardından `dotnet ef migrations has-pending-model-changes` boş dönmeli.
 
+## OPC UA makineler (ör. SINUMERIK ONE)
+
+Panelde şablonu **OPC UA** protokolüyle açın; tag adresi NodeId'dir (ör. `ns=2;s=/Channel/Parameter/R[u1,10]`). Kullanıcı adı ve parola panele yazılmaz, sadece cihazda `/etc/iot-agent/appsettings.json` içinde durur:
+
+```json
+{ "Agent": { "OpcUa": { "<makine kimliği>": { "Username": "iot", "Password": "..." } } } }
+```
+
+Agent şifreli bağlantı ister ve sunucu sertifikasını ilk bağlantıda kaydeder; sertifika değişirse bağlanmaz. Agent'ın kendi sertifikası (`/var/lib/iot-agent/opcua/pki/own/certs`) makinede güvenilir olarak onaylanmalıdır.
+
 ## Uzak erişim ("Bağlan")
 
 Teknisyen panelde makineyi seçip **Bağlan** der. Platform yetkiyi ve makinedeki onay anahtarını kontrol eder, NetBird API ile **sadece o kullanıcıya, sadece o makinenin portlarına, süreli** bir erişim kuralı açar. Teknisyen PC'sindeki NetBird istemcisiyle TIA Portal'dan PLC'ye IP ile bağlanır. Süre dolunca kural silinir, her şey denetim kaydına yazılır.

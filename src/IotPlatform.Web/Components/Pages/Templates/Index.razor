@@ -10,15 +10,19 @@
 <p class="text-secondary">Aynı modeldeki makineler için tag listesi. Şablon değişince bu şablonu kullanan tüm cihazlar yeni ayarı otomatik çeker.</p>
 <Alerts Message="@Message" Error="@Error" />
 
-<div class="input-group mb-3" style="max-width: 500px">
+<div class="input-group mb-3" style="max-width: 600px">
     <input class="form-control" placeholder="Yeni şablon adı" @bind="newName" @bind:event="oninput" />
+    <select class="form-select" style="max-width: 130px" title="Protokol" @bind="newProtocol">
+        <option value="@PlcProtocol.S7">S7</option>
+        <option value="@PlcProtocol.OpcUa">OPC UA</option>
+    </select>
     <button class="btn btn-primary" @onclick="AddTemplate" disabled="@string.IsNullOrWhiteSpace(newName)">Ekle</button>
 </div>
 
 @foreach (var t in templates)
 {
     <div class="card mb-3"><div class="card-body">
-        <h5>@t.Name <small class="text-secondary">@t.Protocol · @t.CpuType · @t.PollIntervalMs ms</small></h5>
+        <h5>@t.Name <small class="text-secondary">@(t.Protocol == PlcProtocol.S7 ? $"S7 · {t.CpuType}" : t.Protocol) · @t.PollIntervalMs ms</small></h5>
         <table class="table table-sm">
             <thead><tr><th>Ad</th><th>Adres</th><th>Tip</th><th>Birim</th><th></th></tr></thead>
             <tbody>
@@ -32,7 +36,7 @@
         @{ var nt = NewTag(t.Id); }
         <div class="row g-2">
             <div class="col-md-3"><input class="form-control form-control-sm" placeholder="ad (ör. sicaklik)" @bind="nt.Name" /></div>
-            <div class="col-md-3"><input class="form-control form-control-sm" placeholder="adres (ör. DB1.DBD0)" @bind="nt.Address" /></div>
+            <div class="col-md-3"><input class="form-control form-control-sm" placeholder="@(t.Protocol == PlcProtocol.OpcUa ? "ns=2;s=/Channel/..." : "adres (ör. DB1.DBD0)")" @bind="nt.Address" /></div>
             <div class="col-md-2">
                 <select class="form-select form-select-sm" @bind="nt.DataType">
                     @foreach (var d in Enum.GetValues<TagDataType>()) { <option value="@d">@d</option> }
@@ -48,6 +52,7 @@
     private List<MachineTemplate> templates = [];
     private readonly Dictionary<Guid, TemplateTag> newTags = [];
     private string newName = "";
+    private PlcProtocol newProtocol = PlcProtocol.S7;
 
     private TemplateTag NewTag(Guid id) => newTags.TryGetValue(id, out var t) ? t : newTags[id] = new TemplateTag { TemplateId = id };
 
@@ -56,7 +61,7 @@
 
     private Task AddTemplate() => RunAsync(async () =>
     {
-        Db.MachineTemplates.Add(new MachineTemplate { Name = newName.Trim() });
+        Db.MachineTemplates.Add(new MachineTemplate { Name = newName.Trim(), Protocol = newProtocol });
         await Db.SaveChangesAsync();
         newName = "";
         await LoadAsync();
@@ -68,7 +73,8 @@
         if (string.IsNullOrWhiteSpace(tag.Name) || string.IsNullOrWhiteSpace(tag.Address))
             throw new InvalidOperationException("Tag adı ve adresi gerekli.");
         tag.Name = tag.Name.Trim();
-        tag.Address = tag.Address.Trim().ToUpperInvariant();
+        // OPC UA NodeId büyük/küçük harfe duyarlıdır, olduğu gibi saklanır.
+        tag.Address = t.Protocol == PlcProtocol.S7 ? tag.Address.Trim().ToUpperInvariant() : tag.Address.Trim();
         Db.TemplateTags.Add(tag);
         await Db.SaveChangesAsync();
         newTags.Remove(t.Id);

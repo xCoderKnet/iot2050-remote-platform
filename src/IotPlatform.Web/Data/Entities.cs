@@ -41,7 +41,7 @@ public class TemplateTag
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid TemplateId { get; set; }
     public string Name { get; set; } = "";
-    /// <summary>S7 adresi, ör. DB1.DBD0, DB1.DBX8.0, MW10</summary>
+    /// <summary>S7 adresi (DB1.DBD0, DB1.DBX8.0, MW10) ya da OPC UA NodeId (ns=2;s=/Channel/Parameter/R[u1,10]).</summary>
     public string Address { get; set; } = "";
     public TagDataType DataType { get; set; } = TagDataType.Real;
     public string? Unit { get; set; }

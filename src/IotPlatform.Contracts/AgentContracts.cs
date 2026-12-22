@@ -56,6 +56,7 @@ public sealed record MachineConfig(
     int PollIntervalMs,
     IReadOnlyList<TagConfig> Tags);
 
+/// <summary>Address: S7'de DB adresi (DB1.DBD0), OPC UA'da NodeId (ns=2;s=/Channel/...).</summary>
 public sealed record TagConfig(string Name, string Address, TagDataType DataType);
 
 public enum PlcProtocol { S7 = 0, ModbusTcp = 1, OpcUa = 2 }

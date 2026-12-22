@@ -82,7 +82,7 @@
                 <div class="d-flex justify-content-between align-items-start">
                     <div>
                         <h5 class="mb-0">@m.Name</h5>
-                        <div class="small text-secondary">@m.Protocol @m.CpuType · @m.Address · rack @m.Rack / slot @m.Slot · şablon: @(m.Template?.Name ?? "-")</div>
+                        <div class="small text-secondary">@(m.Protocol == PlcProtocol.S7 ? $"S7 {m.CpuType} · {m.Address} · rack {m.Rack} / slot {m.Slot}" : $"{m.Protocol} · {m.Address}:{m.Port}") · şablon: @(m.Template?.Name ?? "-")</div>
                         <div class="small">PLC bağlantısı: @(m.Connected ? "✓" : "✗") @m.LastError</div>
                     </div>
                     <div class="text-end">
@@ -271,6 +271,7 @@
         if (nmTemplate is { } tid && templates.FirstOrDefault(t => t.Id == tid) is { } t)
         {
             nm.Protocol = t.Protocol;
+            nm.Port = t.Protocol switch { PlcProtocol.OpcUa => 4840, PlcProtocol.ModbusTcp => 502, _ => 102 };
             nm.PollIntervalMs = t.PollIntervalMs;
         }
         Db.Machines.Add(nm);

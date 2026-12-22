@@ -17,6 +17,17 @@ public sealed class AgentOptions
     /// <summary>Geliştirme için: sertifika doğrulamasını kapatır. Sahada ASLA true yapmayın.</summary>
     public bool AllowInvalidCertificates { get; set; }
     public ApprovalSwitchOptions ApprovalSwitch { get; set; } = new();
+    /// <summary>OPC UA oturum bilgileri, makine kimliğine göre. Parola panelde değil sadece bu cihazda durur.</summary>
+    public Dictionary<string, OpcUaMachineOptions> OpcUa { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+public sealed class OpcUaMachineOptions
+{
+    /// <summary>Boşsa anonim bağlanır.</summary>
+    public string? Username { get; set; }
+    public string? Password { get; set; }
+    /// <summary>Şifresiz bağlantıya izin ver. Sadece deneme için; sahada açmayın.</summary>
+    public bool AllowUnsecured { get; set; }
 }
 
 /// <summary>Fabrika onay anahtarı: dijital giriş kapalıyken uzak erişim tüneli kapatılır.</summary>

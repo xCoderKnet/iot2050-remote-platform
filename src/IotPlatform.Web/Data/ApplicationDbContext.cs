@@ -40,7 +40,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         b.Entity<TemplateTag>(e =>
         {
             e.Property(x => x.Name).HasMaxLength(100).IsRequired();
-            e.Property(x => x.Address).HasMaxLength(100).IsRequired();
+            e.Property(x => x.Address).HasMaxLength(400).IsRequired();
         });
         b.Entity<Device>(e =>
         {

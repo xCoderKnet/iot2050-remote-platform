@@ -2,7 +2,7 @@ using IotPlatform.Contracts;
 
 namespace IotPlatform.Agent.Plc;
 
-/// <summary>PLC okuyucu soyutlaması. S7 hazır; Modbus TCP ve OPC UA sonraki fazda.</summary>
+/// <summary>PLC okuyucu soyutlaması. S7 ve OPC UA hazır; Modbus TCP sonraki fazda.</summary>
 public interface IPlcReader : IAsyncDisposable
 {
     bool IsConnected { get; }
@@ -12,9 +12,10 @@ public interface IPlcReader : IAsyncDisposable
 
 public static class PlcReaderFactory
 {
-    public static IPlcReader Create(MachineConfig m) => m.Protocol switch
+    public static IPlcReader Create(MachineConfig m, AgentOptions options, ILoggerFactory loggers) => m.Protocol switch
     {
         PlcProtocol.S7 => new S7PlcReader(m),
+        PlcProtocol.OpcUa => new OpcUaPlcReader(m, options, loggers),
         _ => throw new NotSupportedException($"{m.Protocol} protokolü henüz desteklenmiyor.")
     };
 }

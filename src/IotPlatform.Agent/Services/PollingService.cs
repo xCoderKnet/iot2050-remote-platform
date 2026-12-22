@@ -2,11 +2,13 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using IotPlatform.Agent.Plc;
 using IotPlatform.Contracts;
+using Microsoft.Extensions.Options;
 
 namespace IotPlatform.Agent.Services;
 
 /// <summary>Her makine için ayrı okuma döngüsü. Ayar değişince döngüler yeniden başlar.</summary>
-public sealed class PollingService(ConfigStore config, Outbox outbox, IdentityStore identity, ILogger<PollingService> log)
+public sealed class PollingService(ConfigStore config, Outbox outbox, IdentityStore identity,
+    IOptions<AgentOptions> options, ILoggerFactory loggers, ILogger<PollingService> log)
     : BackgroundService
 {
     private readonly ConcurrentDictionary<Guid, MachineConnectionStatus> _status = new();
@@ -62,7 +64,7 @@ public sealed class PollingService(ConfigStore config, Outbox outbox, IdentitySt
         {
             try
             {
-                reader ??= PlcReaderFactory.Create(m);
+                reader ??= PlcReaderFactory.Create(m, options.Value, loggers);
                 if (!reader.IsConnected)
                 {
                     await reader.ConnectAsync(ct);
