@@ -33,6 +33,8 @@ public class MachineTemplate
     public PlcProtocol Protocol { get; set; } = PlcProtocol.S7;
     public PlcCpuType CpuType { get; set; } = PlcCpuType.S71500;
     public int PollIntervalMs { get; set; } = 1000;
+    /// <summary>Canlı değerlerin yanında gösterilecek 3D model (MachineModels.Id); boşsa 3D yok.</summary>
+    public string? Model3D { get; set; }
     public List<TemplateTag> Tags { get; set; } = [];
 }
 

@@ -75,6 +75,15 @@ Panelde cihaz sayfası → makine → **İş emirleri**. Cihaz emri sunucudan ke
 
 S7'de yalnızca DB101 (IoT_Emir) yazılır, cevap DB102'den (IoT_Durum) okunur; alanlar `S7OrderTarget.cs` içindedir. OPC UA makineye emir yazma henüz yok.
 
+## Canlı 3D makine görünümü
+
+Makine şablonunda **3D model** seçilirse cihaz sayfasında canlı değerlerin yanında makinenin 3D modeli çalışır (ilk model: boru lazer). Yalnızca gösterir, makineye yazmaz. Tag'ler ada göre bulunur (`X_Pos`, `A_Pos`, `R90`…; baştaki sıra numarası ve sondaki açıklama önemsizdir), eksik olanlar şablon sayfasında yazar.
+
+- Akış: telemetri → `LiveTelemetry` (bellek) → tarayıcı. Geçmiş kaydından bağımsızdır; `HistoryIntervalSeconds` sınırı aynen geçerlidir.
+- Görüntü 1-3 sn geriden oynatılır, iki okumanın arası doldurulur. Veri kesilirse, geçersizse ya da `ReadCount` durursa 3D grileşir ve nedeni yazar.
+- Model dosyası (`Models3D/*.glb`) `/api/3d/{makine}` üzerinden yalnızca o makineyi görebilen kullanıcıya verilir.
+- Yeni model: `Models3D/<ad>.glb`, `wwwroot/js/<ad>.js`, `MachineModels` listesi ve `Machine3DView.razor.js` içindeki `MODELS`.
+
 ## Uzak erişim ("Bağlan")
 
 Teknisyen panelde makineyi seçip **Bağlan** der. Platform yetkiyi ve makinedeki onay anahtarını kontrol eder, NetBird API ile **sadece o kullanıcıya, sadece o makinenin portlarına, süreli** bir erişim kuralı açar. Teknisyen PC'sindeki NetBird istemcisiyle TIA Portal'dan PLC'ye IP ile bağlanır. Süre dolunca kural silinir, her şey denetim kaydına yazılır.

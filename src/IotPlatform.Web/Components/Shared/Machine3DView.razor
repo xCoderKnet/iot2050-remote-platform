@@ -1,0 +1,92 @@
+@implements IAsyncDisposable
+@inject IJSRuntime Js
+@inject LiveTelemetry Live
+@inject TimeProvider Clock
+
+@* Canlı 3D makine görünümü. Yalnızca gösterir; makineye hiçbir şey yazmaz.
+   Yetki: bu bileşeni sadece makineyi görebilen sayfa açar, model dosyası da /api/3d üzerinden ayrıca denetlenir. *@
+<div class="m3d" @ref="host">
+    <div class="m3d-stage" data-m3d="stage">
+        <div class="m3d-top">
+            <span class="m3d-badge" data-m3d="badge" role="status">Yükleniyor</span>
+            <div class="m3d-views" data-m3d="views"></div>
+        </div>
+        <div class="m3d-note" data-m3d="note" hidden></div>
+    </div>
+    <dl class="m3d-info" data-m3d="info"></dl>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid MachineId { get; set; }
+    [Parameter, EditorRequired] public MachineModel Model { get; set; } = null!;
+    [Parameter] public MachineTemplate? Template { get; set; }
+    [Parameter] public bool Connected { get; set; }
+    [Parameter] public string? LastError { get; set; }
+
+    private ElementReference host;
+    private IJSObjectReference? module, view;
+    private IDisposable? subscription;
+    private Dictionary<string, string> map = [];
+    private (bool, string?) sentStatus;
+    private bool disposed;
+
+    // Görünümün içini JavaScript yönetir; Blazor yalnızca ilk iskeleti çizer.
+    private bool drawn;
+    protected override bool ShouldRender() => !drawn;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        map = MachineModels.Resolve(Model, (Template?.Tags ?? []).Select(t => t.Name));
+        if (view is not null && sentStatus != (Connected, LastError)) await SendStatusAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        drawn = true;
+        try
+        {
+            module = await Js.InvokeAsync<IJSObjectReference>("import", "./Components/Shared/Machine3DView.razor.js");
+            var missing = MachineModels.Missing(Model, (Template?.Tags ?? []).Select(t => t.Name));
+            view = await module.InvokeAsync<IJSObjectReference>("create", host, Model.Id, $"/api/3d/{MachineId}", missing.Select(s => s.Title));
+            if (disposed) { await DisposeAsync(); return; }
+            await SendStatusAsync();
+            subscription = Live.Subscribe(MachineId, s => _ = InvokeAsync(() => PushAsync(s)));
+            if (Live.Last(MachineId) is { } last) await PushAsync(last);
+        }
+        catch (JSDisconnectedException) { }
+    }
+
+    private async Task SendStatusAsync()
+    {
+        sentStatus = (Connected, LastError);
+        try { await view!.InvokeVoidAsync("status", Connected, LastError); }
+        catch (JSDisconnectedException) { }
+    }
+
+    private async Task PushAsync(LiveSample s)
+    {
+        if (view is null || disposed) return;
+        var values = new Dictionary<string, double>(map.Count);
+        foreach (var (key, tag) in map)
+            if (s.Values.TryGetValue(tag, out var v)) values[key] = v;
+        var now = Clock.GetUtcNow();
+        try
+        {
+            await view.InvokeVoidAsync("push", s.Ts, (now - s.ReceivedAt).TotalMilliseconds, now.ToUnixTimeMilliseconds() - s.Ts, values);
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or ObjectDisposedException or OperationCanceledException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        subscription?.Dispose();
+        try
+        {
+            if (view is not null) { await view.InvokeVoidAsync("dispose"); await view.DisposeAsync(); view = null; }
+            if (module is not null) { await module.DisposeAsync(); module = null; }
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or ObjectDisposedException or OperationCanceledException) { }
+    }
+}

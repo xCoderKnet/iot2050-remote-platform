@@ -58,3 +58,29 @@ h1:focus {
 .form-floating > .form-control-plaintext:focus::placeholder, .form-floating > .form-control:focus::placeholder {
     text-align: start;
 }
+
+/* Canlı 3D makine görünümü (Machine3DView) */
+.m3d { display: flex; flex-direction: column; border-radius: .5rem; overflow: hidden; background: #14181d; color: #e8ecf0; }
+.m3d:fullscreen { border-radius: 0; }
+.m3d-stage { position: relative; height: clamp(300px, 34vw, 540px); }
+.m3d:fullscreen .m3d-stage { flex: 1; height: auto; }
+.m3d-stage canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; touch-action: pan-y; transition: filter .3s; }
+.is-stale canvas { filter: grayscale(1) brightness(.6); }
+.m3d-top { position: absolute; z-index: 1; inset: .75rem .75rem auto; display: flex; flex-wrap: wrap; gap: .5rem; justify-content: space-between; pointer-events: none; }
+.m3d-badge { padding: .2rem .6rem; border-radius: .3rem; background: #46505b; color: #fff; font-size: .8rem; font-weight: 700; }
+.m3d-badge.is-live { background: #18794a; }
+.m3d-badge.is-late { background: #8a5a00; }
+.m3d-badge.is-bad { background: #b3261e; }
+.m3d-views { display: flex; gap: .25rem; pointer-events: auto; }
+.m3d-views button { border: 1px solid #4a545f; border-radius: .3rem; background: #232a32; color: #e8ecf0; font-size: .8rem; padding: .2rem .6rem; }
+.m3d-views button:hover { background: #333d48; }
+.m3d-views button:focus-visible { outline: 2px solid #7db8ff; outline-offset: 1px; }
+.m3d-note { position: absolute; z-index: 1; left: 50%; top: 50%; transform: translate(-50%, -50%); width: max-content; max-width: 85%; padding: .6rem 1rem; border-radius: .4rem; background: rgba(12, 15, 18, .88); text-align: center; }
+.m3d-info { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem 1rem; margin: 0; padding: .7rem .9rem; border-top: 1px solid #2c343d; }
+.is-stale .m3d-info { opacity: .5; }
+.m3d-info dt { font-size: .75rem; font-weight: 400; color: #a9b4bf; }
+.m3d-info dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+@media (min-width: 576px) { .m3d-info { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.m3d-values td { white-space: nowrap; }
+/* Değer listesi 3D ile aynı yükseklikte kalır, uzunsa kendi içinde kayar. */
+@media (min-width: 1200px) { .m3d-side { position: relative; } .m3d-values { position: absolute; inset: 0 calc(var(--bs-gutter-x) * .5); overflow-y: auto; } }
