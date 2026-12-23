@@ -21,6 +21,11 @@
 <h1>@device.Name <OnlineBadge Device="device" /></h1>
 <Alerts Message="@Message" Error="@Error" />
 
+@foreach (var m in device.Machines.Where(m => ModelOf(m) is not null).OrderBy(m => m.Name))
+{
+    @MachineCard(m)
+}
+
 <div class="row g-3">
     <div class="col-lg-5">
         <div class="card"><div class="card-body">
@@ -75,45 +80,9 @@
     </div>
 
     <div class="col-lg-7">
-        @foreach (var m in device.Machines.OrderBy(m => m.Name))
+        @foreach (var m in device.Machines.Where(m => ModelOf(m) is null).OrderBy(m => m.Name))
         {
-            var session = activeSessions.FirstOrDefault(s => s.MachineId == m.Id);
-            <div class="card mb-3"><div class="card-body">
-                <div class="d-flex justify-content-between align-items-start">
-                    <div>
-                        <h5 class="mb-0">@m.Name</h5>
-                        <div class="small text-secondary">@(m.Protocol == PlcProtocol.S7 ? $"S7 {m.CpuType} · {m.Address} · rack {m.Rack} / slot {m.Slot}" : $"{m.Protocol} · {m.Address}:{m.Port}") · şablon: @(m.Template?.Name ?? "-")</div>
-                        <div class="small">PLC bağlantısı: @(m.Connected ? "✓" : "✗") @m.LastError</div>
-                    </div>
-                    <div class="text-end">
-                        <a class="btn btn-outline-primary btn-sm mb-1" href="/is-emirleri/@m.Id">İş emirleri</a>
-                        @if (canRemote)
-                        {
-                            @if (session is null)
-                            {
-                                <button class="btn btn-success btn-sm" @onclick="() => Connect(m)">Bağlan</button>
-                            }
-                            else
-                            {
-                                <div class="small">Oturum açık: @session.UserName, @session.ExpiresAt.ToLocalTime().ToString("t")'e kadar</div>
-                                <button class="btn btn-outline-danger btn-sm mt-1" @onclick="() => Disconnect(session)">Bağlantıyı kes</button>
-                            }
-                        }
-                    </div>
-                </div>
-                @{ var values = latest.Where(v => v.MachineId == m.Id).OrderBy(v => v.TagName).ToList(); }
-                @if (values.Count > 0)
-                {
-                    <table class="table table-sm mt-2 mb-0">
-                        <tbody>
-                        @foreach (var v in values)
-                        {
-                            <tr><td>@v.TagName</td><td class="text-end fw-bold">@v.ValueJson @Unit(m, v.TagName)</td><td class="text-end small text-secondary">@v.Timestamp.ToLocalTime().ToString("T")</td></tr>
-                        }
-                        </tbody>
-                    </table>
-                }
-            </div></div>
+            @MachineCard(m)
         }
         @if (device.Machines.Count == 0)
         {
@@ -246,6 +215,62 @@
         }
         finally { liveGate.Release(); }
     }
+
+    private RenderFragment MachineCard(Machine m) => __builder =>
+    {
+        var session = activeSessions.FirstOrDefault(s => s.MachineId == m.Id);
+        <div class="card mb-3"><div class="card-body">
+            <div class="d-flex justify-content-between align-items-start">
+                <div>
+                    <h5 class="mb-0">@m.Name</h5>
+                    <div class="small text-secondary">@(m.Protocol == PlcProtocol.S7 ? $"S7 {m.CpuType} · {m.Address} · rack {m.Rack} / slot {m.Slot}" : $"{m.Protocol} · {m.Address}:{m.Port}") · şablon: @(m.Template?.Name ?? "-")</div>
+                    <div class="small">PLC bağlantısı: @(m.Connected ? "✓" : "✗") @m.LastError</div>
+                </div>
+                <div class="text-end">
+                    <a class="btn btn-outline-primary btn-sm mb-1" href="/is-emirleri/@m.Id">İş emirleri</a>
+                    @if (canRemote)
+                    {
+                        @if (session is null)
+                        {
+                            <button class="btn btn-success btn-sm" @onclick="() => Connect(m)">Bağlan</button>
+                        }
+                        else
+                        {
+                            <div class="small">Oturum açık: @session.UserName, @session.ExpiresAt.ToLocalTime().ToString("t")'e kadar</div>
+                            <button class="btn btn-outline-danger btn-sm mt-1" @onclick="() => Disconnect(session)">Bağlantıyı kes</button>
+                        }
+                    }
+                </div>
+            </div>
+            @{ var values = latest.Where(v => v.MachineId == m.Id).OrderBy(v => v.TagName).ToList(); }
+            @if (ModelOf(m) is { } model)
+            {
+                <div class="row g-3 mt-0">
+                    <div class="col-xl-4 m3d-side"><div class="m3d-values">@ValueTable(m, values)</div></div>
+                    <div class="col-xl-8 order-first order-xl-last">
+                        <Machine3DView @key="(m.Id, model.Id)" MachineId="m.Id" Model="model" Template="m.Template" Connected="m.Connected" LastError="@m.LastError" />
+                    </div>
+                </div>
+            }
+            else if (values.Count > 0)
+            {
+                @ValueTable(m, values)
+            }
+        </div></div>
+    };
+
+    private RenderFragment ValueTable(Machine m, List<TagLatestValue> values) =>
+        @<table class="table table-sm mt-2 mb-0">
+            <tbody>
+            @foreach (var v in values)
+            {
+                <tr><td>@v.TagName</td><td class="text-end fw-bold">@v.ValueJson @Unit(m, v.TagName)</td><td class="text-end small text-secondary">@v.Timestamp.ToLocalTime().ToString("T")</td></tr>
+            }
+            </tbody>
+        </table>;
+
+    /// <summary>Şablonunda 3D model seçili makine, canlı değerlerin yanında 3D görünümle ve tam genişlikte gösterilir.</summary>
+    private static MachineModel? ModelOf(Machine m) => MachineModels.Find(m.Template?.Model3D);
 
     private static string? Unit(Machine m, string tag) => m.Template?.Tags.FirstOrDefault(t => t.Name == tag)?.Unit;
 

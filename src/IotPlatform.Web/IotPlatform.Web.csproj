@@ -9,6 +9,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- 3D modeller wwwroot dışında: yetki kontrolüyle /api/3d üzerinden verilir. -->
+    <Content Include="Models3D\**\*.glb" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

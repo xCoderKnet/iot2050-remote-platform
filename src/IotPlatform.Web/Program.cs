@@ -79,6 +79,7 @@ builder.Services.AddScoped<RemoteAccessService>();
 builder.Services.AddScoped<WorkOrderService>();
 builder.Services.AddSingleton<WorkOrderNotifier>();
 builder.Services.AddSingleton<TelemetryNotifier>();
+builder.Services.AddSingleton<LiveTelemetry>();
 builder.Services.AddSingleton<TelemetryStore>();
 builder.Services.AddHostedService<MqttIngestionService>();
 builder.Services.AddHostedService<RemoteSessionExpiryService>();
@@ -131,6 +132,7 @@ app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 app.MapAdditionalIdentityEndpoints();
 app.MapAgentEndpoints();
 app.MapMqttAuthEndpoints();
+app.MapModel3DEndpoints();
 
 await DataSeeder.SeedAsync(app.Services, app.Configuration, isSqlite);
 

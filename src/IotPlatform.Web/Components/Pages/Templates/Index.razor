@@ -24,6 +24,22 @@
 {
     <div class="card mb-3"><div class="card-body">
         <h5>@t.Name <small class="text-secondary">@(t.Protocol == PlcProtocol.S7 ? $"S7 · {t.CpuType}" : t.Protocol) · @t.PollIntervalMs ms</small></h5>
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2 small">
+            <label for="m3d-@t.Id">3D model</label>
+            <select id="m3d-@t.Id" class="form-select form-select-sm w-auto" value="@(t.Model3D ?? "")" @onchange="e => SetModel(t, e.Value?.ToString())">
+                <option value="">(Yok)</option>
+                @foreach (var model in MachineModels.All) { <option value="@model.Id">@model.Title</option> }
+            </select>
+            @if (MachineModels.Find(t.Model3D) is { } selected)
+            {
+                var missing = MachineModels.Missing(selected, t.Tags.Select(x => x.Name));
+                if (missing.Count > 0)
+                {
+                    <span class="text-danger">Eksik tag: @string.Join(", ", missing.Select(s => $"{s.Title} → {s.Tag}"))</span>
+                }
+                else { <span class="text-success">Gerekli tag'lerin hepsi var.</span> }
+            }
+        </div>
         <table class="table table-sm">
             <thead><tr><th>Ad</th><th>Adres</th><th>Tip</th><th>Birim</th><th></th></tr></thead>
             <tbody>
@@ -82,6 +98,12 @@
         await Devices.BumpConfigForTemplateAsync(t.Id);
         await LoadAsync();
     }, "Tag eklendi.");
+
+    private Task SetModel(MachineTemplate t, string? model) => RunAsync(async () =>
+    {
+        t.Model3D = MachineModels.Find(model)?.Id;
+        await Db.SaveChangesAsync();
+    }, "3D model kaydedildi.");
 
     private Task RemoveTag(MachineTemplate t, TemplateTag tag) => RunAsync(async () =>
     {

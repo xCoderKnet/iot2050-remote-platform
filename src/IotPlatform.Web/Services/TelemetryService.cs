@@ -16,7 +16,7 @@ public sealed class TelemetryNotifier
 }
 
 /// <summary>Gelen telemetri paketlerini veritabanına yazar.</summary>
-public sealed class TelemetryStore(IServiceScopeFactory scopes, TelemetryNotifier notifier, IOptions<MqttIngestOptions> options,
+public sealed class TelemetryStore(IServiceScopeFactory scopes, TelemetryNotifier notifier, LiveTelemetry live, IOptions<MqttIngestOptions> options,
     TimeProvider clock, ILogger<TelemetryStore> log)
 {
     private readonly ConcurrentDictionary<(Guid, string), DateTimeOffset> _lastHistory = new();
@@ -54,6 +54,7 @@ public sealed class TelemetryStore(IServiceScopeFactory scopes, TelemetryNotifie
         if (owner != deviceId) { log.LogWarning("Makine {Machine} cihaz {Device}'a ait değil.", machineId, deviceId); return; }
 
         var ts = msg.Ts > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(msg.Ts) : clock.GetUtcNow();
+        live.Publish(machineId, ts.ToUnixTimeMilliseconds(), msg.Values, clock.GetUtcNow());
         var latest = await db.TagLatestValues.Where(v => v.MachineId == machineId).ToDictionaryAsync(v => v.TagName, ct);
 
         foreach (var (name, raw) in msg.Values)
